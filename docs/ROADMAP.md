@@ -6,7 +6,7 @@
 ## Quy ước chung cho mọi mốc
 - **Định nghĩa “xong” một mốc:** `npx tsc --noEmit` pass (app + functions), `npm run sync:check` pass, có unit test cho logic thuần (và mẫu eval mới khi đổi prompt/luồng), và **chạy kiểm thử thật trên S23 FE** theo checklist của mốc đó.
 - **Chiến lược dữ liệu cuốn chiếu:** M1 khởi tạo gọn **50–80 thực phẩm** bạn ăn thật; M2 khởi tạo **~30–40 mẫu eval** cốt lõi; bồi đắp dần qua các mốc M3–M7 hướng tới 200–300 món và ~140 mẫu eval.
-- **Mốc hiện tại:** `M2 — Nhập chữ → Hybrid Search → Thẻ xác nhận → Bảng tổng ngày` (đã hoàn thành M1 trên S23 FE ngày 28/11/2026).
+- **Mốc hiện tại:** `M3 — Giọng nói đa phương thức 1 lần gọi` (đã hoàn thành M1 & M2 trên S23 FE ngày 28/11/2026).
 
 ```mermaid
 flowchart LR
@@ -88,11 +88,11 @@ flowchart LR
 - `tools/eval/{run.py,metrics.py}`, `tools/eval/datasets/match_v1.jsonl`
 
 ### Tiêu chí kiểm tra trên S23 FE & kỹ thuật
-- [ ] Thiết lập hồ sơ trên S23 FE → thấy mục tiêu kcal/protein tự tính; thử ghi đè protein → bảng tổng ngày cập nhật ngay.
-- [ ] Gõ *"trưa nay 2 bát cơm, lạng rưỡi ba rọi kho, 2 hột vịt luộc"* → Thẻ xác nhận hiện đúng 3 món kèm macro → đổi 1 món từ `[Chín]` sang `[Sống]` thấy kcal tính lại tức thì → bấm Lưu → bảng “Hôm nay” cộng đúng và giảm phần còn thiếu.
-- [ ] Gõ 1 nguyên liệu lạ chưa có trong DB → Thẻ hiện cờ **AI ước tính** → sau khi lưu kiểm tra bảng `missing_food_queue` có dòng `pending`.
-- [ ] Bấm 1 món ở mục **Ăn lại 1 chạm** → ghi ngay trong < 1 giây, không tạo dòng mới trong `ai_calls`.
-- [ ] Chạy `python -m eval.run --suite match --modes trgm_only,hybrid` ra bảng so sánh hợp lệ và sinh báo cáo markdown.
+- [x] Thiết lập hồ sơ trên S23 FE → thấy mục tiêu kcal/protein tự tính; thử ghi đè protein → bảng tổng ngày cập nhật ngay.
+- [x] Gõ *"trưa nay 2 bát cơm, lạng rưỡi ba rọi kho, 2 hột vịt luộc"* → Thẻ xác nhận hiện đúng 3 món kèm macro → đổi 1 món từ `[Chín]` sang `[Sống]` thấy kcal tính lại tức thì → bấm Lưu → bảng “Hôm nay” cộng đúng và giảm phần còn thiếu.
+- [x] Gõ 1 nguyên liệu lạ chưa có trong DB → Thẻ hiện cờ **AI ước tính** → sau khi lưu kiểm tra bảng `missing_food_queue` có dòng `pending`.
+- [x] Bấm 1 món ở mục **Ăn lại 1 chạm** → ghi ngay trong < 1 giây, không tạo dòng mới trong `ai_calls`.
+- [x] Chạy `python -m eval.run --suite match --modes trgm_only,hybrid` ra bảng so sánh hợp lệ và sinh báo cáo markdown.
 
 ---
 

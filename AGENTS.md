@@ -15,6 +15,7 @@
 | [docs/PRD.md](docs/PRD.md) | Cần biết **làm cái gì**: tính năng, tiêu chí chấp nhận, phạm vi v1/v1.5/v2/Nên tránh |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Cần biết **làm thế nào**: lược đồ DB, RLS, Hybrid Search, hợp đồng JSON, lớp LLM, outbox |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Cần biết **đang ở mốc nào** và tiêu chí xong của mốc đó |
+| [docs/UI_UX_SYSTEM.md](docs/UI_UX_SYSTEM.md) | Chuẩn giao diện UX/UI v1 (tokens, ít chữ, phân tầng, thumb-first, thuần RN) |
 
 ```
 LANG/

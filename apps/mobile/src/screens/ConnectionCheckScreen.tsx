@@ -16,6 +16,7 @@ import type { Food } from '../shared/schemas/domain';
 
 interface ConnectionCheckScreenProps {
   userEmail: string;
+  onBack?: () => void;
 }
 
 type FoodRow = Pick<
@@ -38,7 +39,7 @@ interface MatchRow {
   trgm_sim: number;
 }
 
-export function ConnectionCheckScreen({ userEmail }: ConnectionCheckScreenProps) {
+export function ConnectionCheckScreen({ userEmail, onBack }: ConnectionCheckScreenProps) {
   const [foods, setFoods] = useState<FoodRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -105,9 +106,16 @@ export function ConnectionCheckScreen({ userEmail }: ConnectionCheckScreenProps)
             Đã đăng nhập: {userEmail}
           </Text>
         </View>
-        <Pressable style={styles.signOutBtn} onPress={() => void signOut()}>
-          <Text style={styles.signOutText}>Đăng xuất</Text>
-        </Pressable>
+        <View style={styles.headerActions}>
+          {onBack ? (
+            <Pressable style={styles.backBtn} onPress={onBack}>
+              <Text style={styles.backBtnText}>Quay lại</Text>
+            </Pressable>
+          ) : null}
+          <Pressable style={styles.signOutBtn} onPress={() => void signOut()}>
+            <Text style={styles.signOutText}>Đăng xuất</Text>
+          </Pressable>
+        </View>
       </View>
 
       <View style={styles.statusBox}>
@@ -235,6 +243,22 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#475569',
     marginTop: 2,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  backBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+    backgroundColor: '#DCFCE7',
+  },
+  backBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#15803D',
   },
   signOutBtn: {
     paddingHorizontal: 12,
