@@ -1,0 +1,40 @@
+{"id": "m01", "query": "cơm trắng", "state": "cooked", "expected_food_id": "46034cdf-0552-502b-acb2-efd049628c98", "expected_name_vi": "Cơm trắng", "tags": ["standard"]}
+{"id": "m02", "query": "thịt bò thăn", "state": "raw", "expected_food_id": "d04b7ccd-39a0-59d3-93aa-c883009269ca", "expected_name_vi": "Thịt bò thăn", "tags": ["standard"]}
+{"id": "m03", "query": "trứng gà luộc", "state": "cooked", "expected_food_id": "6a37e27f-1753-5926-a937-c20bda030ae6", "expected_name_vi": "Trứng gà luộc", "tags": ["standard"]}
+{"id": "m04", "query": "cá hồi áp chảo", "state": "cooked", "expected_food_id": "3152af6c-4fbd-53ac-b2ef-3a51576f7281", "expected_name_vi": "Cá hồi áp chảo", "tags": ["standard"]}
+{"id": "m05", "query": "yến mạch cán dẹt", "state": "raw", "expected_food_id": "99ea3af7-440d-56a0-a343-c93348f9fdbb", "expected_name_vi": "Yến mạch cán dẹt", "tags": ["standard"]}
+{"id": "m06", "query": "sữa tươi không đường", "state": "na", "expected_food_id": "69be4ec2-9b67-5b3d-8bce-618be9cdf8d8", "expected_name_vi": "Sữa tươi không đường", "tags": ["standard"]}
+{"id": "m07", "query": "whey protein", "state": "na", "expected_food_id": "63d063ab-fb1e-53c8-b76f-11ecdbad8a6e", "expected_name_vi": "Whey protein", "tags": ["standard"]}
+{"id": "m08", "query": "rau muống luộc", "state": "cooked", "expected_food_id": "d03ac2aa-e328-5e43-a881-85c97b630da8", "expected_name_vi": "Rau muống luộc", "tags": ["standard"]}
+{"id": "m09", "query": "ba rọi", "state": "raw", "expected_food_id": "550736b3-86f1-5c59-b266-275ecc7f5192", "expected_name_vi": "Thịt ba chỉ", "tags": ["regional"]}
+{"id": "m10", "query": "ba rọi kho", "state": "cooked", "expected_food_id": "f704389f-bca8-5043-bd3f-5c70a32152d7", "expected_name_vi": "Thịt ba chỉ chín", "tags": ["regional"]}
+{"id": "m11", "query": "hột vịt", "state": "raw", "expected_food_id": "c2aadf05-01c3-5383-b0bb-452ee072e52a", "expected_name_vi": "Trứng vịt", "tags": ["regional"]}
+{"id": "m12", "query": "hột vịt luộc", "state": "cooked", "expected_food_id": "13160de3-0e5a-5205-bea1-d608a71be81a", "expected_name_vi": "Trứng vịt luộc", "tags": ["regional"]}
+{"id": "m13", "query": "hột gà", "state": "raw", "expected_food_id": "46f6d669-50b5-5cdf-946f-f884bf96476d", "expected_name_vi": "Trứng gà", "tags": ["regional"]}
+{"id": "m14", "query": "đậu hũ", "state": "raw", "expected_food_id": "c090f4fd-e4fd-5c6c-8ec5-284fc086a208", "expected_name_vi": "Đậu phụ trắng", "tags": ["regional"]}
+{"id": "m15", "query": "đậu hũ chiên", "state": "cooked", "expected_food_id": "20cf0d41-2733-5563-b161-ee0efcab3d20", "expected_name_vi": "Đậu phụ chiên", "tags": ["regional"]}
+{"id": "m16", "query": "dưa leo", "state": "raw", "expected_food_id": "eb53512e-2c1a-5748-af6f-718e142b029d", "expected_name_vi": "Dưa chuột", "tags": ["regional"]}
+{"id": "m17", "query": "bột ngọt", "state": "na", "expected_food_id": "d8fa82cc-39f6-52b7-85df-3eceb3b5b089", "expected_name_vi": "Mì chính", "tags": ["regional"]}
+{"id": "m18", "query": "nạc dăm", "state": "raw", "expected_food_id": "61baa6be-4c8e-5f29-bf41-85ec6954a97f", "expected_name_vi": "Thịt nạc vai heo", "tags": ["regional"]}
+{"id": "m19", "query": "bơ lạc", "state": "na", "expected_food_id": "6ef4208f-4400-5d11-a3af-bde402386c06", "expected_name_vi": "Bơ đậu phộng", "tags": ["regional"]}
+{"id": "m20", "query": "xì dầu", "state": "na", "expected_food_id": "0bd8e726-6fb4-515b-b6ad-bedb088a2c0b", "expected_name_vi": "Nước tương", "tags": ["regional"]}
+{"id": "m21", "query": "ức gà", "state": "raw", "expected_food_id": "e22f663c-3299-5082-8d74-bba7f623a021", "expected_name_vi": "Ức gà phi lê", "tags": ["short"]}
+{"id": "m22", "query": "cá ngừ", "state": "raw", "expected_food_id": "47955a8a-3235-5170-980a-b819f192e641", "expected_name_vi": "Cá ngừ tươi", "tags": ["short"]}
+{"id": "m23", "query": "tôm", "state": "raw", "expected_food_id": "62b94c85-b4d5-5ad2-af40-fe56a6299fe0", "expected_name_vi": "Tôm thẻ tươi", "tags": ["short"]}
+{"id": "m24", "query": "ổi", "state": "raw", "expected_food_id": "60b64c6d-1f65-556e-aacf-038c947edb20", "expected_name_vi": "Ổi", "tags": ["short"]}
+{"id": "m25", "query": "bò", "state": "raw", "expected_food_id": "d04b7ccd-39a0-59d3-93aa-c883009269ca", "expected_name_vi": "Thịt bò thăn", "tags": ["short"]}
+{"id": "m26", "query": "dầu", "state": "na", "expected_food_id": "854a31ce-a16b-51ae-982c-85b0c4e55769", "expected_name_vi": "Dầu ăn thực vật", "tags": ["short"]}
+{"id": "m27", "query": "chuối", "state": "raw", "expected_food_id": "385334ac-14e7-58b9-9003-75941939802c", "expected_name_vi": "Chuối tiêu", "tags": ["short"]}
+{"id": "m28", "query": "sữa", "state": "na", "expected_food_id": "69be4ec2-9b67-5b3d-8bce-618be9cdf8d8", "expected_name_vi": "Sữa tươi không đường", "tags": ["short"]}
+{"id": "m29", "query": "lườn gà", "state": "raw", "expected_food_id": "e22f663c-3299-5082-8d74-bba7f623a021", "expected_name_vi": "Ức gà phi lê", "tags": ["semantic"]}
+{"id": "m30", "query": "lườn gà luộc", "state": "cooked", "expected_food_id": "7dcd595d-8183-59a1-a64f-f08c9a7adcff", "expected_name_vi": "Ức gà luộc", "tags": ["semantic"]}
+{"id": "m31", "query": "bột đạm thể hình", "state": "na", "expected_food_id": "63d063ab-fb1e-53c8-b76f-11ecdbad8a6e", "expected_name_vi": "Whey protein", "tags": ["semantic"]}
+{"id": "m32", "query": "nước tương đậu nành nhật", "state": "na", "expected_food_id": "0bd8e726-6fb4-515b-b6ad-bedb088a2c0b", "expected_name_vi": "Nước tương", "tags": ["semantic"]}
+{"id": "m33", "query": "đậu non trắng", "state": "raw", "expected_food_id": "c090f4fd-e4fd-5c6c-8ec5-284fc086a208", "expected_name_vi": "Đậu phụ trắng", "tags": ["semantic"]}
+{"id": "m34", "query": "yến mạch ăn liền", "state": "raw", "expected_food_id": "99ea3af7-440d-56a0-a343-c93348f9fdbb", "expected_name_vi": "Yến mạch cán dẹt", "tags": ["semantic"]}
+{"id": "m35", "query": "uc ga luoc", "state": "cooked", "expected_food_id": "7dcd595d-8183-59a1-a64f-f08c9a7adcff", "expected_name_vi": "Ức gà luộc", "tags": ["typo"]}
+{"id": "m36", "query": "thit ba chj", "state": "raw", "expected_food_id": "550736b3-86f1-5c59-b266-275ecc7f5192", "expected_name_vi": "Thịt ba chỉ", "tags": ["typo"]}
+{"id": "m37", "query": "sua chua hi lap", "state": "na", "expected_food_id": "d062396f-8646-5f02-91f1-e3718ac3dd32", "expected_name_vi": "Sữa chua Hy Lạp", "tags": ["typo"]}
+{"id": "m38", "query": "khoai lan luoc", "state": "cooked", "expected_food_id": "4e2f4344-afb6-5a16-ade3-16805a305482", "expected_name_vi": "Khoai lang luộc", "tags": ["typo"]}
+{"id": "m39", "query": "ca basaa", "state": "raw", "expected_food_id": "069442db-65a1-521e-a060-2d0a6d2a4113", "expected_name_vi": "Cá basa phi lê", "tags": ["typo"]}
+{"id": "m40", "query": "dau phu ran", "state": "cooked", "expected_food_id": "20cf0d41-2733-5563-b161-ee0efcab3d20", "expected_name_vi": "Đậu phụ chiên", "tags": ["typo", "regional"]}

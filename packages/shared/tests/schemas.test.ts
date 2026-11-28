@@ -2,6 +2,8 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   CommitPantryPayloadSchema,
+  FoodCandidateSchema,
+  MatchResponseSchema,
   ParseRequestSchema,
   ParseResponseSchema,
 } from '../src/index.ts';
@@ -76,5 +78,54 @@ describe('shared zod schemas', () => {
       ],
     });
     assert.equal(missingClientId.success, false);
+  });
+
+  it('supports cooked_yield_factor on FoodCandidate and validates MatchResponse', () => {
+    const candidate = FoodCandidateSchema.safeParse({
+      food_id: '11111111-1111-4111-8111-111111111111',
+      name_vi: 'Ức gà phi lê',
+      state: 'raw',
+      source: 'usda',
+      score: 0.032,
+      in_pantry: false,
+      is_custom: false,
+      cooked_yield_factor: 0.75,
+      per_100g: {
+        kcal: 120,
+        protein_g: 22.5,
+        carb_g: 0,
+        fat_g: 2.6,
+        edible_ratio: 1,
+        cooked_yield_factor: 0.75,
+      },
+    });
+    assert.equal(candidate.success, true);
+
+    const matchResp = MatchResponseSchema.safeParse({
+      mode: 'hybrid',
+      results: [
+        {
+          query: 'ba rọi',
+          state: 'raw',
+          candidates: [
+            {
+              food_id: '11111111-1111-4111-8111-111111111111',
+              name_vi: 'Thịt ba chỉ',
+              state: 'raw',
+              source: 'vn_fct',
+              confidence: 1,
+              in_pantry: false,
+              is_custom: false,
+              score: 0.035,
+              trgm_sim: 1,
+              vec_dist: 0.12,
+            },
+          ],
+          latency_ms: 42,
+        },
+      ],
+      meta: { embed_ms: 120, match_ms: 42, total_ms: 165 },
+    });
+    assert.equal(matchResp.success, true);
   });
 });

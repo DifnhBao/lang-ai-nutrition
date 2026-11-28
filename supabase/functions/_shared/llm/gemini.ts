@@ -1,0 +1,458 @@
+import {
+  LlmRawDraftSchema,
+  type LlmRawDraft,
+  type ParseRequest,
+} from '../contracts/schemas/parse.ts';
+import { buildParseSystemPrompt, buildParseUserText } from './prompts.ts';
+import {
+  l2Normalize,
+  type LlmEmbedResult,
+  type LlmParseResult,
+  type LlmProvider,
+  type PromptContext,
+} from './provider.ts';
+
+const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
+const ESCALATION_CONFIDENCE_THRESHOLD = 0.65;
+
+/**
+ * Gemini REST API responseSchema (OpenAPI 3.0 subset) khớp với LlmRawDraftSchema.
+ */
+const GEMINI_PARSE_RESPONSE_SCHEMA = {
+  type: 'OBJECT',
+  required: ['intent', 'items'],
+  properties: {
+    transcript: { type: 'STRING' },
+    intent: {
+      type: 'STRING',
+      enum: ['meal', 'purchase', 'cook', 'eat_from_pot', 'label'],
+    },
+    cooking_method: {
+      type: 'STRING',
+      enum: ['kho', 'xao', 'chien', 'luoc', 'canh', 'nuong', 'other'],
+    },
+    pot_name: { type: 'STRING' },
+    store_detected: {
+      type: 'STRING',
+      enum: ['bhx', 'maxidi', 'other'],
+    },
+    items: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        required: ['raw_name', 'grams', 'state', 'confidence'],
+        properties: {
+          raw_name: { type: 'STRING' },
+          qty: { type: 'NUMBER' },
+          unit: { type: 'STRING' },
+          grams: { type: 'NUMBER' },
+          state: {
+            type: 'STRING',
+            enum: ['raw', 'cooked', 'na'],
+          },
+          confidence: { type: 'NUMBER' },
+          is_composite_dish: { type: 'BOOLEAN' },
+          pot_id: { type: 'STRING' },
+          portion_fraction: { type: 'NUMBER' },
+          estimated_per_100g: {
+            type: 'OBJECT',
+            required: ['kcal', 'protein_g', 'carb_g', 'fat_g'],
+            properties: {
+              kcal: { type: 'NUMBER' },
+              protein_g: { type: 'NUMBER' },
+              carb_g: { type: 'NUMBER' },
+              fat_g: { type: 'NUMBER' },
+            },
+          },
+        },
+      },
+    },
+    pot_ref: {
+      type: 'OBJECT',
+      required: ['pot_id', 'pot_name'],
+      properties: {
+        pot_id: { type: 'STRING' },
+        pot_name: { type: 'STRING' },
+        fraction: { type: 'NUMBER' },
+        cooked_grams: { type: 'NUMBER' },
+      },
+    },
+    question: { type: 'STRING' },
+  },
+};
+
+export interface GeminiConfig {
+  apiKey: string;
+  modelDefault: string;
+  modelHard: string;
+  embedModel: string;
+  embedDim: number;
+}
+
+interface SingleGenerateAttempt {
+  draft?: LlmRawDraft;
+  parseError?: string;
+  promptTokens?: number;
+  outputTokens?: number;
+  latencyMs: number;
+}
+
+interface GeminiGenerateResponse {
+  candidates?: Array<{
+    content?: {
+      parts?: Array<{ text?: string }>;
+    };
+  }>;
+  usageMetadata?: {
+    promptTokenCount?: number;
+    candidatesTokenCount?: number;
+  };
+}
+
+interface GeminiBatchEmbedResponse {
+  embeddings?: Array<{
+    values?: number[];
+  }>;
+}
+
+function calcAvgConfidence(draft: LlmRawDraft): number {
+  if (draft.items.length === 0) {
+    return draft.label ? draft.label.confidence : 0.5;
+  }
+  const sum = draft.items.reduce((acc, item) => acc + item.confidence, 0);
+  return sum / draft.items.length;
+}
+
+function sanitizeDraftRaw(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object') return raw;
+  const obj = { ...(raw as Record<string, unknown>) };
+
+  // Loại bỏ string rỗng cho các field optional để qua zod .min(1) / .uuid()
+  for (const key of ['transcript', 'pot_name', 'question']) {
+    if (typeof obj[key] === 'string' && !(obj[key] as string).trim()) {
+      delete obj[key];
+    }
+  }
+
+  if (Array.isArray(obj.items)) {
+    obj.items = obj.items.map((entry) => {
+      if (!entry || typeof entry !== 'object') return entry;
+      const item = { ...(entry as Record<string, unknown>) };
+      if (typeof item.unit === 'string' && !item.unit.trim()) {
+        delete item.unit;
+      }
+      if (typeof item.pot_id === 'string' && !item.pot_id.trim()) {
+        delete item.pot_id;
+      }
+      if (typeof item.qty === 'number' && item.qty <= 0) {
+        delete item.qty;
+      }
+      if (typeof item.portion_fraction === 'number' && item.portion_fraction <= 0) {
+        delete item.portion_fraction;
+      }
+      return item;
+    });
+  }
+
+  return obj;
+}
+
+export class GeminiProvider implements LlmProvider {
+  readonly name = 'gemini';
+  private readonly cfg: GeminiConfig;
+
+  constructor(cfg: GeminiConfig) {
+    this.cfg = cfg;
+  }
+
+  private async callGenerate(
+    model: string,
+    input: ParseRequest['input'],
+    ctx: PromptContext,
+  ): Promise<SingleGenerateAttempt> {
+    const t0 = performance.now();
+
+    const parts: Array<Record<string, unknown>> = [
+      { text: buildParseUserText(input) },
+    ];
+    if ((input.kind === 'audio' || input.kind === 'image') && input.media_b64 && input.mime) {
+      parts.push({
+        inline_data: {
+          mime_type: input.mime,
+          data: input.media_b64,
+        },
+      });
+    }
+
+    const url = `${GEMINI_API_BASE}/models/${encodeURIComponent(model)}:generateContent`;
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'x-goog-api-key': this.cfg.apiKey,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        systemInstruction: {
+          parts: [{ text: buildParseSystemPrompt(ctx) }],
+        },
+        contents: [
+          {
+            role: 'user',
+            parts,
+          },
+        ],
+        generationConfig: {
+          temperature: 0.1,
+          responseMimeType: 'application/json',
+          responseSchema: GEMINI_PARSE_RESPONSE_SCHEMA,
+        },
+      }),
+    });
+
+    const latencyMs = Math.round(performance.now() - t0);
+
+    if (!resp.ok) {
+      const errText = await resp.text();
+      throw new Error(
+        `Gemini generateContent (${model}) failed with HTTP ${resp.status}: ${errText.slice(0, 400)}`,
+      );
+    }
+
+    const data = (await resp.json()) as GeminiGenerateResponse;
+    const promptTokens = data.usageMetadata?.promptTokenCount;
+    const outputTokens = data.usageMetadata?.candidatesTokenCount;
+    const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+
+    if (!rawText) {
+      return {
+        parseError: `Gemini (${model}) returned empty candidate text`,
+        promptTokens,
+        outputTokens,
+        latencyMs,
+      };
+    }
+
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(rawText);
+    } catch (e) {
+      return {
+        parseError: `Invalid JSON from Gemini (${model}): ${
+          e instanceof Error ? e.message : String(e)
+        }`,
+        promptTokens,
+        outputTokens,
+        latencyMs,
+      };
+    }
+
+    const validated = LlmRawDraftSchema.safeParse(sanitizeDraftRaw(parsedJson));
+    if (!validated.success) {
+      return {
+        parseError: `Zod schema validation failed (${model}): ${validated.error.issues
+          .map((i) => `${i.path.join('.')}: ${i.message}`)
+          .join('; ')}`,
+        promptTokens,
+        outputTokens,
+        latencyMs,
+      };
+    }
+
+    return {
+      draft: validated.data,
+      promptTokens,
+      outputTokens,
+      latencyMs,
+    };
+  }
+
+  async parse(
+    input: ParseRequest['input'],
+    ctx: PromptContext,
+  ): Promise<LlmParseResult> {
+    // Hóa đơn dùng thẳng LLM_MODEL_HARD theo ARCHITECTURE.md §5
+    if (ctx.hint === 'receipt') {
+      const hardAttempt = await this.callGenerate(this.cfg.modelHard, input, ctx);
+      if (!hardAttempt.draft) {
+        throw new Error(hardAttempt.parseError ?? 'Gemini hard model failed to parse receipt');
+      }
+      return {
+        draft: hardAttempt.draft,
+        model: this.cfg.modelHard,
+        escalated: true,
+        promptTokens: hardAttempt.promptTokens,
+        outputTokens: hardAttempt.outputTokens,
+        latencyMs: hardAttempt.latencyMs,
+      };
+    }
+
+    let totalLatencyMs = 0;
+    let totalPromptTokens = 0;
+    let totalOutputTokens = 0;
+    let hasPromptTokens = false;
+    let hasOutputTokens = false;
+
+    const addUsage = (a: SingleGenerateAttempt) => {
+      totalLatencyMs += a.latencyMs;
+      if (typeof a.promptTokens === 'number') {
+        totalPromptTokens += a.promptTokens;
+        hasPromptTokens = true;
+      }
+      if (typeof a.outputTokens === 'number') {
+        totalOutputTokens += a.outputTokens;
+        hasOutputTokens = true;
+      }
+    };
+
+    let firstAttempt: SingleGenerateAttempt | null = null;
+    let firstNetworkError: Error | null = null;
+
+    try {
+      firstAttempt = await this.callGenerate(this.cfg.modelDefault, input, ctx);
+      addUsage(firstAttempt);
+    } catch (err) {
+      firstNetworkError = err instanceof Error ? err : new Error(String(err));
+    }
+
+    const needsEscalation =
+      firstNetworkError !== null ||
+      !firstAttempt?.draft ||
+      calcAvgConfidence(firstAttempt.draft) < ESCALATION_CONFIDENCE_THRESHOLD;
+
+    if (!needsEscalation && firstAttempt?.draft) {
+      return {
+        draft: firstAttempt.draft,
+        model: this.cfg.modelDefault,
+        escalated: false,
+        promptTokens: hasPromptTokens ? totalPromptTokens : undefined,
+        outputTokens: hasOutputTokens ? totalOutputTokens : undefined,
+        latencyMs: totalLatencyMs,
+      };
+    }
+
+    // Nếu modelHard khác modelDefault -> nâng cấp tối đa 1 lần
+    if (this.cfg.modelHard && this.cfg.modelHard !== this.cfg.modelDefault) {
+      try {
+        const secondAttempt = await this.callGenerate(this.cfg.modelHard, input, ctx);
+        addUsage(secondAttempt);
+        if (secondAttempt.draft) {
+          return {
+            draft: secondAttempt.draft,
+            model: this.cfg.modelHard,
+            escalated: true,
+            promptTokens: hasPromptTokens ? totalPromptTokens : undefined,
+            outputTokens: hasOutputTokens ? totalOutputTokens : undefined,
+            latencyMs: totalLatencyMs,
+          };
+        }
+        // Nếu lần nâng cấp lỗi schema nhưng lần đầu có draft hợp lệ (chỉ confidence thấp) -> giữ lần đầu
+        if (firstAttempt?.draft) {
+          return {
+            draft: firstAttempt.draft,
+            model: this.cfg.modelDefault,
+            escalated: true,
+            promptTokens: hasPromptTokens ? totalPromptTokens : undefined,
+            outputTokens: hasOutputTokens ? totalOutputTokens : undefined,
+            latencyMs: totalLatencyMs,
+          };
+        }
+        throw new Error(
+          secondAttempt.parseError ??
+            firstAttempt?.parseError ??
+            firstNetworkError?.message ??
+            'Gemini parse failed after escalation',
+        );
+      } catch (hardErr) {
+        if (firstAttempt?.draft) {
+          return {
+            draft: firstAttempt.draft,
+            model: this.cfg.modelDefault,
+            escalated: true,
+            promptTokens: hasPromptTokens ? totalPromptTokens : undefined,
+            outputTokens: hasOutputTokens ? totalOutputTokens : undefined,
+            latencyMs: totalLatencyMs,
+          };
+        }
+        throw hardErr;
+      }
+    }
+
+    if (firstAttempt?.draft) {
+      return {
+        draft: firstAttempt.draft,
+        model: this.cfg.modelDefault,
+        escalated: false,
+        promptTokens: hasPromptTokens ? totalPromptTokens : undefined,
+        outputTokens: hasOutputTokens ? totalOutputTokens : undefined,
+        latencyMs: totalLatencyMs,
+      };
+    }
+
+    throw new Error(
+      firstAttempt?.parseError ??
+        firstNetworkError?.message ??
+        'Gemini parse failed',
+    );
+  }
+
+  async embed(texts: string[]): Promise<LlmEmbedResult> {
+    if (texts.length === 0) {
+      return { vectors: [], latencyMs: 0 };
+    }
+
+    const t0 = performance.now();
+    const url = `${GEMINI_API_BASE}/models/${encodeURIComponent(
+      this.cfg.embedModel,
+    )}:batchEmbedContents`;
+
+    const payload = {
+      requests: texts.map((text) => ({
+        model: `models/${this.cfg.embedModel}`,
+        content: {
+          parts: [{ text }],
+        },
+        taskType: 'RETRIEVAL_QUERY',
+        outputDimensionality: this.cfg.embedDim,
+      })),
+    };
+
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'x-goog-api-key': this.cfg.apiKey,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+
+    const latencyMs = Math.round(performance.now() - t0);
+
+    if (!resp.ok) {
+      const errText = await resp.text();
+      throw new Error(
+        `Gemini batchEmbedContents (${this.cfg.embedModel}) failed with HTTP ${resp.status}: ${errText.slice(0, 400)}`,
+      );
+    }
+
+    const data = (await resp.json()) as GeminiBatchEmbedResponse;
+    const embeddings = data.embeddings ?? [];
+    if (embeddings.length !== texts.length) {
+      throw new Error(
+        `Gemini batchEmbedContents returned ${embeddings.length} vectors for ${texts.length} texts`,
+      );
+    }
+
+    const vectors: number[][] = embeddings.map((emb) => {
+      const values = emb.values ?? [];
+      if (values.length < this.cfg.embedDim) {
+        throw new Error(
+          `Embedding dimension (${values.length}) is smaller than EMBED_DIM (${this.cfg.embedDim})`,
+        );
+      }
+      // Cắt theo EMBED_DIM và chuẩn hóa L2 khớp với tools/ingest/embed_foods.py
+      return l2Normalize(values.slice(0, this.cfg.embedDim));
+    });
+
+    return { vectors, latencyMs };
+  }
+}

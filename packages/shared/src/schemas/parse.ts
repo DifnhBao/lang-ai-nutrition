@@ -88,6 +88,7 @@ export const FoodCandidateSchema = z.object({
   score: z.number(),
   in_pantry: z.boolean(),
   is_custom: z.boolean(),
+  cooked_yield_factor: z.number().positive().nullable().optional(),
   per_100g: FoodCandidatePer100gSchema,
 });
 export type FoodCandidate = z.infer<typeof FoodCandidateSchema>;
@@ -189,6 +190,40 @@ export const MatchRequestSchema = z.object({
   queries: z.array(z.string().min(1)).min(1).max(100),
   mode: MatchModeSchema.default('hybrid'),
   state: FoodStateSchema.nullable().optional(),
+  states: z.array(FoodStateSchema.nullable()).optional(),
   k: z.number().int().min(1).max(20).default(5),
 });
 export type MatchRequest = z.infer<typeof MatchRequestSchema>;
+
+export const MatchCandidateSchema = z.object({
+  food_id: z.string().uuid(),
+  name_vi: z.string().min(1),
+  state: FoodStateSchema,
+  source: FoodSourceSchema,
+  confidence: z.number().min(0).max(1),
+  in_pantry: z.boolean(),
+  is_custom: z.boolean(),
+  score: z.number(),
+  trgm_sim: z.number(),
+  vec_dist: z.number().nullable(),
+});
+export type MatchCandidate = z.infer<typeof MatchCandidateSchema>;
+
+export const MatchQueryResultSchema = z.object({
+  query: z.string(),
+  state: FoodStateSchema.nullable(),
+  candidates: z.array(MatchCandidateSchema),
+  latency_ms: z.number().nonnegative(),
+});
+export type MatchQueryResult = z.infer<typeof MatchQueryResultSchema>;
+
+export const MatchResponseSchema = z.object({
+  mode: MatchModeSchema,
+  results: z.array(MatchQueryResultSchema),
+  meta: z.object({
+    embed_ms: z.number().nonnegative(),
+    match_ms: z.number().nonnegative(),
+    total_ms: z.number().nonnegative(),
+  }),
+});
+export type MatchResponse = z.infer<typeof MatchResponseSchema>;

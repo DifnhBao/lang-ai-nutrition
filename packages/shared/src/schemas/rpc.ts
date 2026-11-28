@@ -14,6 +14,7 @@ export const CommitMealItemInputSchema = z.object({
   food_id: z.string().uuid().nullable().optional(),
   pot_id: z.string().uuid().nullable().optional(),
   display_name: z.string().min(1),
+  raw_name: z.string().min(1).nullable().optional(),
   state: FoodStateSchema.default('cooked'),
   grams: z.number().positive().nullable().optional(),
   portion_fraction: z.number().positive().nullable().optional(),

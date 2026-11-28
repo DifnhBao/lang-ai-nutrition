@@ -1,0 +1,71 @@
+import type { ParseRequest } from '../contracts/schemas/parse.ts';
+import type { PromptContext } from './provider.ts';
+
+export function buildParseSystemPrompt(ctx: PromptContext): string {
+  const batComG = ctx.portionPrefs.bat_com_g ?? 180;
+
+  const pantrySection =
+    ctx.pantryNames.length > 0
+      ? `Nguyên liệu đang có trong Tủ đồ người dùng: ${ctx.pantryNames.join(', ')}.`
+      : 'Tủ đồ người dùng hiện trống.';
+
+  const potsSection =
+    ctx.activePots.length > 0
+      ? `Các Nồi đang ăn dở:\n${ctx.activePots
+          .map((p) => {
+            const extra: string[] = [];
+            if (p.planned_servings) extra.push(`${p.planned_servings} suất`);
+            if (p.total_cooked_grams) extra.push(`tổng chín ${p.total_cooked_grams}g`);
+            return `- id="${p.id}", tên="${p.name}"${extra.length ? ` (${extra.join(', ')})` : ''}`;
+          })
+          .join('\n')}`
+      : 'Hiện chưa có Nồi nào đang ăn dở.';
+
+  return [
+    'Bạn là bộ bóc tách bữa ăn tiếng Việt cho ứng dụng dinh dưỡng LẠNG.',
+    'Nhiệm vụ: chuyển mô tả tự nhiên của người dùng thành JSON có cấu trúc theo đúng responseSchema.',
+    '',
+    'NGUYÊN TẮC BẮT BUỘC:',
+    '1. Xác định `intent`:',
+    '   - `meal`: ăn một bữa bình thường (mặc định khi nhập chữ mô tả món ăn).',
+    '   - `cook`: nấu một mẻ/nồi từ nguyên liệu sống (vd: "kho 1 cân ba chỉ với 6 quả trứng").',
+    '   - `eat_from_pot`: ăn một phần từ Nồi đang có trong danh sách Nồi bên dưới.',
+    '   - `purchase`: vừa đi chợ/siêu thị mua nguyên liệu lẻ đưa vào Tủ đồ.',
+    '   - `label`: đọc nhãn dinh dưỡng.',
+    '2. Tách rõ từng món trong mảng `items`:',
+    '   - `raw_name`: tên món sạch bằng tiếng Việt, KHÔNG kèm số lượng/đơn vị (vd: "cơm trắng", "ba rọi kho", "hột vịt luộc", "ức gà luộc"). Giữ từ địa phương tự nhiên hoặc tên chuẩn ngắn gọn.',
+    '   - `qty` và `unit`: giữ số lượng và đơn vị gốc nếu người dùng có nêu (vd: qty=2, unit="bát"; qty=1.5, unit="lạng"; qty=2, unit="quả").',
+    '   - `grams`: quy đổi ra gram chính xác theo từ điển đơn vị Việt Nam:',
+    `     • 1 bát cơm / 1 chén cơm = ${batComG}g`,
+    '     • 1 lạng = 100g; "lạng rưỡi" = 150g; "2 lạng rưỡi" = 250g; "nửa lạng" = 50g',
+    '     • 1 cân / 1 kg / 1 kí = 1000g; "nửa cân" / "nửa kí" = 500g; "cân hai" = 1200g; "cân rưỡi" = 1500g',
+    '     • 1 quả trứng gà ≈ 60g; 1 quả trứng vịt ≈ 70g',
+    '     • 1 hộp sữa tươi = 180g; 1 hộp sữa chua = 100g; 1 muỗng whey = 30g',
+    '     • 1 thìa cà phê = 5g; 1 thìa canh = 15g; 1 đĩa rau luộc ≈ 200g; 1 tô bún/phở ≈ 350g',
+    '     • 1 quả chuối ≈ 120g (cả vỏ); 1 củ khoai lang ≈ 150g; 1 ổ bánh mì ≈ 80g',
+    '   - `state`:',
+    '     • `cooked`: món đã nấu chín / ăn trực tiếp (cơm, thịt kho, thịt luộc, trứng luộc, rau luộc, cá hấp...).',
+    '     • `raw`: nguyên liệu sống, hoa quả tươi, đồ đi chợ mua về, hoặc nguyên liệu khi `intent = "cook"`.',
+    '     • `na`: đồ đóng gói / thức uống / gia vị (sữa tươi, sữa chua, whey, dầu ăn, nước mắm, bơ đậu phộng...).',
+    '   - `confidence`: số thực 0..1 phản ánh độ chắc chắn của món và khối lượng (hạ xuống < 0.65 nếu câu quá mơ hồ).',
+    '   - `is_composite_dish`: true nếu là món ghép nhiều thành phần (như bún bò, phở bò, cơm tấm sườn), ngược lại false.',
+    '3. `estimated_per_100g` (kcal, protein_g, carb_g, fat_g trên 100g phần ăn được ở đúng `state` của món):',
+    '   - Cung cấp ước tính hợp lý CHỈ để làm dự phòng tầng 3 khi món chưa có trong cơ sở dữ liệu dinh dưỡng.',
+    '   - Khi món khớp với cơ sở dữ liệu, hệ thống sẽ BỎ QUA ước tính này và tính hoàn toàn tất định từ bảng chuẩn.',
+    '4. `question`: CHỈ điền tối đa 1 câu hỏi ngắn tiếng Việt nếu thật sự mơ hồ (vd thiếu định lượng quan trọng). Nếu câu đã đủ rõ ràng thì bỏ trống không điền `question`.',
+    '',
+    'NGỮ CẢNH NGƯỜI DÙNG:',
+    `- Thời điểm client: ${ctx.clientTime} (múi giờ: ${ctx.tz})`,
+    `- Gợi ý chế độ (hint): ${ctx.hint}`,
+    `- Khẩu phần quen: 1 bát cơm = ${batComG}g; dầu nấu mặc định = ${ctx.defaultOilG}g`,
+    `- ${pantrySection}`,
+    `- ${potsSection}`,
+  ].join('\n');
+}
+
+export function buildParseUserText(input: ParseRequest['input']): string {
+  if (input.kind === 'text') {
+    return `Người dùng nhập: "${(input.text ?? '').trim()}"`;
+  }
+  return 'Hãy trích xuất nội dung bữa ăn từ dữ liệu đính kèm và trả JSON đúng schema.';
+}
