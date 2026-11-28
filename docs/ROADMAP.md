@@ -6,7 +6,7 @@
 ## Quy ước chung cho mọi mốc
 - **Định nghĩa “xong” một mốc:** `npx tsc --noEmit` pass (app + functions), `npm run sync:check` pass, có unit test cho logic thuần (và mẫu eval mới khi đổi prompt/luồng), và **chạy kiểm thử thật trên S23 FE** theo checklist của mốc đó.
 - **Chiến lược dữ liệu cuốn chiếu:** M1 khởi tạo gọn **50–80 thực phẩm** bạn ăn thật; M2 khởi tạo **~30–40 mẫu eval** cốt lõi; bồi đắp dần qua các mốc M3–M7 hướng tới 200–300 món và ~140 mẫu eval.
-- **Mốc hiện tại:** `M1 — Nền móng` (cập nhật dòng này sau khi hoàn thành mỗi mốc).
+- **Mốc hiện tại:** `M2 — Nhập chữ → Hybrid Search → Thẻ xác nhận → Bảng tổng ngày` (đã hoàn thành M1 trên S23 FE ngày 28/11/2026).
 
 ```mermaid
 flowchart LR
@@ -53,10 +53,10 @@ flowchart LR
 - `tools/{requirements.txt,.env.example}`, `tools/data/foods_v1.csv`, `tools/ingest/{parse_vn_fct,fetch_usda,seed_db,embed_foods}.py`
 
 ### Tiêu chí kiểm tra trên S23 FE & kỹ thuật
-- [ ] `npm run sync:check` pass; `npx tsc --noEmit` pass.
-- [ ] Cài APK lên S23 FE, mở qua `npx expo start --dev-client`, bấm **Đăng nhập bằng Google** → nhận callback `lang://auth-callback` → vào được app và thấy 50–80 món từ Supabase.
-- [ ] Chạy SQL kiểm tra trực tiếp trên Supabase: `select * from match_foods('ba roi')` trả về *Thịt ba chỉ*; `select * from match_foods('dui ga')` và `match_foods('dau phu')` khớp đúng (xác nhận `vn_norm` xử lý chữ `đ/Đ` và nhánh `trgm` không sót tên chính).
-- [ ] Kiểm tra 100% dòng trong `foods` đã có `embedding` (không NULL) và RLS chặn đọc dữ liệu của user khác.
+- [x] `npm run sync:check` pass; `npx tsc --noEmit` pass.
+- [x] Cài APK lên S23 FE, mở qua `npx expo start --dev-client`, bấm **Đăng nhập bằng Google** → nhận callback `lang://auth-callback` → vào được app và thấy 50–80 món từ Supabase.
+- [x] Chạy SQL kiểm tra trực tiếp trên Supabase: `select * from match_foods('ba roi')` trả về *Thịt ba chỉ*; `select * from match_foods('dui ga')` và `match_foods('dau phu')` khớp đúng (xác nhận `vn_norm` xử lý chữ `đ/Đ` và nhánh `trgm` không sót tên chính).
+- [x] Kiểm tra 100% dòng trong `foods` đã có `embedding` (không NULL) và RLS chặn đọc dữ liệu của user khác.
 
 ---
 

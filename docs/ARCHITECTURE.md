@@ -101,21 +101,25 @@ LANG/
 ### 2.1 Extensions & hàm chuẩn hóa tiếng Việt
 
 ```sql
-create extension if not exists pg_trgm;
-create extension if not exists unaccent;
-create extension if not exists vector;
+create schema if not exists extensions;
+create extension if not exists pg_trgm with schema extensions;
+create extension if not exists unaccent with schema extensions;
+create extension if not exists vector with schema extensions;
 
 -- Chuẩn hóa chữ tiếng Việt: bỏ dấu + đưa về thường + xử lý chắc chắn chữ đ/Đ
 -- Cần IMMUTABLE để dùng được trong generated column và expression index.
+-- Trên Supabase cloud, extensions cài trong schema `extensions`.
 create or replace function public.vn_norm(t text)
 returns text
 language sql
 immutable
+parallel safe
 strict
+set search_path = ''
 as $$
   select trim(
     regexp_replace(
-      replace(lower(public.unaccent('public.unaccent', t)), 'đ', 'd'),
+      replace(lower(extensions.unaccent('extensions.unaccent'::regdictionary, t)), 'đ', 'd'),
       '\s+', ' ', 'g'
     )
   );
@@ -403,7 +407,7 @@ create index idx_idempotency_created on public.idempotency_keys (created_at);
 ```sql
 create or replace function public.match_foods(
   q text,
-  q_emb vector(768) default null,
+  q_emb extensions.vector(768) default null,
   p_state text default null,       -- 'raw' | 'cooked' | null
   p_mode text default 'hybrid',    -- 'hybrid' | 'trgm_only' (dùng cho eval)
   p_k int default 5
@@ -423,6 +427,7 @@ returns table (
 language sql
 stable
 security invoker
+set search_path = public, extensions
 as $$
 with
 params as (
@@ -626,7 +631,7 @@ Nhận `{ queries: string[], mode: 'hybrid' | 'trgm_only', k?: number }`, chạy
 Tất cả RPC dùng `security invoker` (RLS vẫn bảo vệ hoàn toàn), chạy trong 1 transaction và chống trùng bằng `p_client_id`:
 - `commit_meal(p_client_id, p_eaten_at, p_meal_slot, p_input_kind, p_transcript, p_was_edited, p_items jsonb)` — ghi `meal_logs` + `meal_log_items`; nếu có dòng `pot_id` thì cộng dồn `pots.consumed_fraction`.
 - `commit_pot(p_client_id, p_name, p_cooking_method, p_total_cooked_grams, p_planned_servings, p_ingredients jsonb)` — ghi `pots` + `pot_ingredients`; nếu user sửa lượng dầu gợi ý thì cập nhật `profiles.default_oil_g`.
-- `commit_pantry(p_client_id, p_store, p_items jsonb)` — ghi nhiều dòng vào `pantry_items`; nếu user sửa tên viết tắt hóa đơn sang một `food_id`, tự động thêm 1 dòng `food_aliases (kind='receipt_abbrev', store=p_store, owner_id=auth.uid())` để lần sau nhận đúng ngay.
+- `commit_pantry(p_store, p_items jsonb)` — ghi nhiều dòng vào `pantry_items` (mỗi phần tử trong `p_items` mang một `client_id` UUID riêng để không đụng `unique (user_id, client_id)` khi ghi nhiều món từ cùng 1 hóa đơn); nếu user sửa tên viết tắt hóa đơn sang một `food_id`, tự động thêm 1 dòng `food_aliases (kind='receipt_abbrev', store=p_store, owner_id=auth.uid())` để lần sau nhận đúng ngay.
 - `commit_custom_food(p_client_id, p_food jsonb)` — tạo thực phẩm riêng trong `foods` (`owner_id = auth.uid()`), dùng cho ảnh ① nhãn và món ghép đã phân rã.
 
 ### 4.4 Chính sách cache (R4)

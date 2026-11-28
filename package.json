@@ -1,0 +1,14 @@
+{
+  "name": "lang",
+  "version": "0.1.0",
+  "private": true,
+  "description": "LẠNG — App AI ghi dinh dưỡng bữa ăn Việt (Chợ -> Nồi -> Bát)",
+  "scripts": {
+    "sync": "node scripts/sync-shared.mjs",
+    "sync:check": "node scripts/sync-shared.mjs --check",
+    "test:shared": "npm --prefix packages/shared test",
+    "typecheck:shared": "npm --prefix packages/shared run typecheck",
+    "typecheck:mobile": "npm --prefix apps/mobile run typecheck",
+    "typecheck": "npm run typecheck:shared && npm run typecheck:mobile"
+  }
+}

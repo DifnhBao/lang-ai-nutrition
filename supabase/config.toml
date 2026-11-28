@@ -1,0 +1,22 @@
+project_id = "lang-dev"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "graphql_public"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[auth]
+enabled = true
+site_url = "lang://auth-callback"
+additional_redirect_urls = ["lang://auth-callback"]
+enable_signup = true
+
+[storage]
+enabled = true
+file_size_limit = "10MiB"
+
+[edge_runtime]
+enabled = true
+policy = "oneshot"

@@ -1,0 +1,63 @@
+food_name,food_state,unit_name,grams
+,,lạng,100
+,,cân,1000
+,,kí,1000
+,,ký,1000
+,,thìa cà phê,5
+,,muỗng cà phê,5
+,,thìa canh,15
+,,muỗng canh,15
+Cơm trắng,cooked,bát,180
+Cơm trắng,cooked,chén,180
+Cơm trắng,cooked,bát đầy,220
+Cơm trắng,cooked,chén đầy,220
+Trứng gà,raw,quả,55
+Trứng gà,raw,trái,55
+Trứng gà luộc,cooked,quả,55
+Trứng gà ốp la,cooked,quả,55
+Trứng vịt,raw,quả,70
+Trứng vịt,raw,trái,70
+Trứng vịt luộc,cooked,quả,70
+Chuối tiêu,raw,quả,120
+Chuối tiêu,raw,trái,120
+Ổi,raw,quả,200
+Ổi,raw,trái,200
+Táo,raw,quả,180
+Táo,raw,trái,180
+Cà chua,raw,quả,100
+Dưa chuột,raw,quả,150
+Dưa chuột,raw,trái,150
+Khoai lang sống,raw,củ,180
+Khoai lang luộc,cooked,củ,170
+Đậu phụ trắng,raw,bìa,100
+Đậu phụ trắng,raw,miếng,100
+Đậu phụ chiên,cooked,miếng,80
+Bánh mì trắng Việt Nam,cooked,ổ,80
+Bánh mì nguyên cám,na,lát,30
+Bún tươi,cooked,bát,200
+Bánh phở tươi,cooked,tô,220
+Sữa tươi không đường,na,hộp,180
+Sữa tươi có đường,na,hộp,180
+Sữa chua có đường,na,hộp,100
+Sữa chua không đường,na,hộp,100
+Sữa chua Hy Lạp,na,hũ,100
+Sữa bắp,na,chai,330
+Sữa đậu nành có đường,na,hộp,200
+Sữa đậu nành không đường,na,hộp,200
+Whey protein,na,muỗng,30
+Whey protein,na,scoop,30
+Bơ đậu phộng,na,thìa,15
+Bơ đậu phộng,na,muỗng,15
+Cá ngừ đóng hộp ngâm nước,na,hộp,140
+Rau muống luộc,cooked,đĩa,150
+Cải thìa luộc,cooked,đĩa,150
+Bông cải xanh luộc,cooked,đĩa,150
+Cải ngọt luộc,cooked,đĩa,150
+Dầu ăn thực vật,na,thìa,10
+Dầu ăn thực vật,na,muỗng,10
+Nước mắm,na,thìa,10
+Nước tương,na,thìa,10
+Đường trắng,na,thìa,5
+Hạt nêm,na,thìa,5
+Mì chính,na,thìa,3
+Dầu hào,na,thìa,15

@@ -1,0 +1,107 @@
+import { z } from 'zod';
+import {
+  CookingMethodSchema,
+  FoodKindSchema,
+  FoodSourceSchema,
+  FoodStateSchema,
+  ItemFlagSchema,
+  MealInputKindSchema,
+  MealSlotSchema,
+  PantryStoreSchema,
+} from './domain.ts';
+
+export const CommitMealItemInputSchema = z.object({
+  food_id: z.string().uuid().nullable().optional(),
+  pot_id: z.string().uuid().nullable().optional(),
+  display_name: z.string().min(1),
+  state: FoodStateSchema.default('cooked'),
+  grams: z.number().positive().nullable().optional(),
+  portion_fraction: z.number().positive().nullable().optional(),
+  kcal: z.number().nonnegative(),
+  protein_g: z.number().nonnegative(),
+  carb_g: z.number().nonnegative(),
+  fat_g: z.number().nonnegative(),
+  source: FoodSourceSchema,
+  confidence: z.number().min(0).max(1).default(1),
+  flags: z.array(ItemFlagSchema).default([]),
+});
+export type CommitMealItemInput = z.infer<typeof CommitMealItemInputSchema>;
+
+export const CommitMealPayloadSchema = z.object({
+  p_client_id: z.string().uuid(),
+  p_eaten_at: z.string().min(1),
+  p_meal_slot: MealSlotSchema.nullable().optional(),
+  p_input_kind: MealInputKindSchema,
+  p_transcript: z.string().nullable().optional(),
+  p_was_edited: z.boolean().default(false),
+  p_items: z.array(CommitMealItemInputSchema).min(1),
+});
+export type CommitMealPayload = z.infer<typeof CommitMealPayloadSchema>;
+
+export const CommitPotIngredientInputSchema = z.object({
+  food_id: z.string().uuid().nullable().optional(),
+  display_name: z.string().min(1),
+  raw_grams: z.number().positive(),
+  edible_grams: z.number().positive(),
+  kcal: z.number().nonnegative(),
+  protein_g: z.number().nonnegative(),
+  carb_g: z.number().nonnegative(),
+  fat_g: z.number().nonnegative(),
+  is_oil_suggestion: z.boolean().default(false),
+  source: FoodSourceSchema,
+  confidence: z.number().min(0).max(1).default(1),
+});
+export type CommitPotIngredientInput = z.infer<typeof CommitPotIngredientInputSchema>;
+
+export const CommitPotPayloadSchema = z.object({
+  p_client_id: z.string().uuid(),
+  p_name: z.string().min(1),
+  p_cooking_method: CookingMethodSchema.nullable().optional(),
+  p_total_cooked_grams: z.number().positive().nullable().optional(),
+  p_planned_servings: z.number().positive().nullable().optional(),
+  p_ingredients: z.array(CommitPotIngredientInputSchema).min(1),
+});
+export type CommitPotPayload = z.infer<typeof CommitPotPayloadSchema>;
+
+// Mỗi dòng nguyên liệu trong hóa đơn mang một client_id (UUID) riêng
+// để không bị đụng unique (user_id, client_id) trên bảng pantry_items.
+export const CommitPantryItemInputSchema = z.object({
+  client_id: z.string().uuid(),
+  food_id: z.string().uuid(),
+  raw_label: z.string().nullable().optional(),
+  purchased_grams: z.number().positive().nullable().optional(),
+  purchased_at: z.string().optional(),
+  learn_receipt_alias: z.boolean().default(false),
+});
+export type CommitPantryItemInput = z.infer<typeof CommitPantryItemInputSchema>;
+
+export const CommitPantryPayloadSchema = z.object({
+  p_store: PantryStoreSchema.nullable().optional(),
+  p_items: z.array(CommitPantryItemInputSchema).min(1),
+});
+export type CommitPantryPayload = z.infer<typeof CommitPantryPayloadSchema>;
+
+export const CommitCustomFoodInputSchema = z.object({
+  name_vi: z.string().min(1),
+  kind: FoodKindSchema.default('packaged'),
+  state: FoodStateSchema.default('na'),
+  kcal_per_100g: z.number().nonnegative(),
+  protein_per_100g: z.number().nonnegative(),
+  carb_per_100g: z.number().nonnegative(),
+  fat_per_100g: z.number().nonnegative(),
+  fiber_per_100g: z.number().nonnegative().default(0),
+  edible_ratio: z.number().gt(0).lte(1).default(1),
+  cooked_yield_factor: z.number().positive().nullable().optional(),
+  brand: z.string().nullable().optional(),
+  serving_size_g: z.number().positive().nullable().optional(),
+  serving_label: z.string().nullable().optional(),
+  source: FoodSourceSchema.default('label'),
+  confidence: z.number().min(0).max(1).default(1),
+});
+export type CommitCustomFoodInput = z.infer<typeof CommitCustomFoodInputSchema>;
+
+export const CommitCustomFoodPayloadSchema = z.object({
+  p_client_id: z.string().uuid(),
+  p_food: CommitCustomFoodInputSchema,
+});
+export type CommitCustomFoodPayload = z.infer<typeof CommitCustomFoodPayloadSchema>;

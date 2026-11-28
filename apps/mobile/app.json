@@ -1,0 +1,65 @@
+{
+  "expo": {
+    "name": "LẠNG",
+    "slug": "lang",
+    "scheme": "lang",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.langapp.nutrition"
+    },
+    "android": {
+      "package": "com.langapp.nutrition",
+      "adaptiveIcon": {
+        "backgroundColor": "#E6F4FE",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.CAMERA",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "LẠNG cần quyền micro để ghi âm món ăn của bạn."
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "LẠNG cần quyền camera để chụp nhãn dinh dưỡng và hóa đơn.",
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#16A34A"
+        }
+      ],
+      "expo-sqlite",
+      "expo-web-browser"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "7bec1688-37df-4dd2-ad88-6e4011846578"
+      }
+    },
+    "owner": "liebe05"
+  }
+}
