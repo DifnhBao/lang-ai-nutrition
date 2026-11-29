@@ -6,7 +6,7 @@
 ## Quy ước chung cho mọi mốc
 - **Định nghĩa “xong” một mốc:** `npx tsc --noEmit` pass (app + functions), `npm run sync:check` pass, có unit test cho logic thuần (và mẫu eval mới khi đổi prompt/luồng), và **chạy kiểm thử thật trên S23 FE** theo checklist của mốc đó.
 - **Chiến lược dữ liệu cuốn chiếu:** M1 khởi tạo gọn **50–80 thực phẩm** bạn ăn thật; M2 khởi tạo **~30–40 mẫu eval** cốt lõi; bồi đắp dần qua các mốc M3–M7 hướng tới 200–300 món và ~140 mẫu eval.
-- **Mốc hiện tại:** `M4 — Nồi (Mẻ nấu) & Phân rã món ghép` (đã hoàn thành M1, M2 & M3 trên S23 FE).
+- **Mốc hiện tại:** `M5 — Ảnh ①: Chụp nhãn dinh dưỡng / bao bì → Món riêng` (đã hoàn thành M1, M2, M3 & M4 trên S23 FE).
 
 ```mermaid
 flowchart LR
@@ -144,11 +144,11 @@ flowchart LR
 - Cập nhật `supabase/functions/parse/index.ts`, `supabase/functions/_shared/llm/prompts.ts`
 
 ### Tiêu chí kiểm tra trên S23 FE & kỹ thuật
-- [ ] Nói *"kho 1 cân ba chỉ với 6 quả trứng vịt"* → Thẻ xác nhận nhận ý định **Nấu Nồi**, nguyên liệu ở trạng thái **Sống**, tự thêm dòng **Dầu ăn gợi ý** → sửa dầu thành 15g (hoặc xóa) → Lưu Nồi.
-- [ ] Mở lại tạo một nồi xào mới → thấy lượng dầu gợi ý đã ghi nhớ thói quen mới.
-- [ ] Nói *"trưa nay ăn 1/3 nồi thịt kho với 2 bát cơm"* → khớp đúng Nồi vừa tạo, tính macro bằng `1/3` tổng Nồi → Lưu → `pots.consumed_fraction` tăng lên `0.3333`.
-- [ ] Nhập `total_cooked_grams = 900g` cho một Nồi → ghi *"ăn 250g nồi thịt kho"* → tính đúng tỷ lệ `250 / 900`.
-- [ ] Nói một món ghép chưa có trong DB (ví dụ *"1 tô bún bò"*) → thấy phân rã thành nguyên liệu có trong DB và cho lưu làm món riêng.
+- [x] Nói *"kho 1 cân ba chỉ với 6 quả trứng vịt"* → Thẻ xác nhận nhận ý định **Nấu Nồi**, nguyên liệu ở trạng thái **Sống**, tự thêm dòng **Dầu ăn gợi ý** → sửa dầu thành 15g (hoặc xóa) → Lưu Nồi.
+- [x] Mở lại tạo một nồi xào mới → thấy lượng dầu gợi ý đã ghi nhớ thói quen mới.
+- [x] Nói *"trưa nay ăn 1/3 nồi thịt kho với 2 bát cơm"* → khớp đúng Nồi vừa tạo, tính macro bằng `1/3` tổng Nồi → Lưu → `pots.consumed_fraction` tăng lên `0.3333`.
+- [x] Nhập `total_cooked_grams = 900g` cho một Nồi → ghi *"ăn 250g nồi thịt kho"* → tính đúng tỷ lệ `250 / 900`.
+- [x] Nói một món ghép chưa có trong DB (ví dụ *"1 tô bún bò"*) → thấy phân rã thành nguyên liệu có trong DB và cho lưu làm món riêng.
 
 ---
 

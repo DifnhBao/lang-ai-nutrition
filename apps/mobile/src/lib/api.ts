@@ -3,6 +3,7 @@ import * as Crypto from 'expo-crypto';
 import { supabase } from './supabase';
 import {
   ParseResponseSchema,
+  type ParseHint,
   type ParseResponse,
 } from '../shared/schemas/parse';
 import type {
@@ -251,8 +252,10 @@ export async function upsertUserProfile(
 async function callParseEndpoint(
   input:
     | { kind: 'text'; text: string }
-    | { kind: 'audio'; media_b64: string; mime: 'audio/mp4' | 'audio/m4a' },
+    | { kind: 'audio'; media_b64: string; mime: 'audio/mp4' | 'audio/m4a' }
+    | { kind: 'image'; media_b64: string; mime: 'image/jpeg' | 'image/png' | 'image/webp' },
   tz = DEFAULT_TZ,
+  hint: ParseHint = 'auto',
 ): Promise<ParseResponse> {
   const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
   const accessToken = sessionData.session?.access_token;
@@ -271,7 +274,7 @@ async function callParseEndpoint(
     },
     body: JSON.stringify({
       input,
-      hint: 'auto',
+      hint,
       client_time: getVietnamIsoNow(),
       tz,
     }),
@@ -310,7 +313,7 @@ export async function parseTextMeal(
   if (!trimmed) {
     throw new Error('Vui lòng nhập nội dung bữa ăn.');
   }
-  return callParseEndpoint({ kind: 'text', text: trimmed }, tz);
+  return callParseEndpoint({ kind: 'text', text: trimmed }, tz, 'auto');
 }
 
 /**
@@ -324,7 +327,21 @@ export async function parseAudioMeal(
   if (!mediaBase64) {
     throw new Error('Dữ liệu ghi âm trống.');
   }
-  return callParseEndpoint({ kind: 'audio', media_b64: mediaBase64, mime }, tz);
+  return callParseEndpoint({ kind: 'audio', media_b64: mediaBase64, mime }, tz, 'auto');
+}
+
+/**
+ * Gọi Edge Function POST /functions/v1/parse cho ảnh nhãn dinh dưỡng (hint = 'label', kèm Idempotency-Key UUID).
+ */
+export async function parseImageLabel(
+  mediaBase64: string,
+  mime: 'image/jpeg' | 'image/png' | 'image/webp' = 'image/jpeg',
+  tz = DEFAULT_TZ,
+): Promise<ParseResponse> {
+  if (!mediaBase64) {
+    throw new Error('Dữ liệu ảnh trống.');
+  }
+  return callParseEndpoint({ kind: 'image', media_b64: mediaBase64, mime }, tz, 'label');
 }
 
 /**

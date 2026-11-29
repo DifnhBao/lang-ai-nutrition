@@ -710,16 +710,16 @@ Deno.serve(async (req: Request): Promise<Response> => {
     const reqData = parsedReq.data;
     inputKindForLog = reqData.input.kind;
 
-    // M3–M4 hỗ trợ 'text' và 'audio' ('image' mở ở M5–M6)
-    if (reqData.input.kind !== 'text' && reqData.input.kind !== 'audio') {
+    // M5 hỗ trợ 'text', 'audio' và 'image' (đọc nhãn dinh dưỡng; nhánh hóa đơn 'receipt' mở ở M6)
+    if (reqData.input.kind === 'image' && reqData.hint === 'receipt') {
       throw new HttpError(
         501,
-        'UNSUPPORTED_INPUT_KIND',
-        `Nhánh input.kind='${reqData.input.kind}' sẽ được mở ở M5–M6 (hiện hỗ trợ 'text' và 'audio')`,
+        'RECEIPT_NOT_YET_SUPPORTED',
+        'Đọc tem cân & hóa đơn sẽ được mở ở bản tiếp theo.',
       );
     }
 
-    // Chặn file audio quá lớn (30s 16kHz AAC ~120–400KB; giới hạn trần ~2.5MB base64)
+    // Chặn file media quá lớn
     if (reqData.input.kind === 'audio') {
       const b64Len = reqData.input.media_b64?.length ?? 0;
       if (b64Len > 2_600_000) {
@@ -729,9 +729,23 @@ Deno.serve(async (req: Request): Promise<Response> => {
           'Đoạn ghi âm vượt quá giới hạn dung lượng (tối đa 30 giây).',
         );
       }
+    } else if (reqData.input.kind === 'image') {
+      const b64Len = reqData.input.media_b64?.length ?? 0;
+      // Ảnh đã nén ≤ 1024px JPEG 0.7 thường < 400KB (~550KB base64); đặt trần an toàn ~4MB base64
+      if (b64Len > 4_000_000) {
+        throw new HttpError(
+          413,
+          'IMAGE_TOO_LARGE',
+          'Ảnh vượt quá giới hạn dung lượng. Vui lòng chụp lại.',
+        );
+      }
     }
 
+    const isLabelOnlyRequest =
+      reqData.input.kind === 'image' && reqData.hint === 'label';
+
     // 3. Gom toàn bộ truy vấn đọc đầu luồng (idempotency + rate_limit + context) chạy 1 lượt song song
+    //    Khi đọc nhãn (hint = 'label'), bỏ qua tải Tủ đồ / Nồi / đơn vị để giảm độ trễ.
     const [idemRes, quota, profileRes, pantryRes, potsRes, unitsRes] = await Promise.all([
       authedSupabase
         .from('idempotency_keys')
@@ -745,27 +759,33 @@ Deno.serve(async (req: Request): Promise<Response> => {
         .select('portion_prefs, default_oil_g, tz')
         .eq('user_id', authedUserId)
         .maybeSingle(),
-      authedSupabase
-        .from('pantry_items')
-        .select('foods(name_vi)')
-        .eq('user_id', authedUserId)
-        .eq('archived', false)
-        .order('purchased_at', { ascending: false })
-        .limit(30),
-      authedSupabase
-        .from('pots')
-        .select(
-          'id, name, cooking_method, total_raw_grams, total_cooked_grams, planned_servings, consumed_fraction, total_kcal, total_protein_g, total_carb_g, total_fat_g',
-        )
-        .eq('user_id', authedUserId)
-        .eq('status', 'active')
-        .order('cooked_at', { ascending: false })
-        .limit(10),
-      authedSupabase
-        .from('portion_units')
-        .select('unit_name, grams')
-        .is('food_id', null)
-        .limit(100),
+      isLabelOnlyRequest
+        ? Promise.resolve({ data: null, error: null })
+        : authedSupabase
+            .from('pantry_items')
+            .select('foods(name_vi)')
+            .eq('user_id', authedUserId)
+            .eq('archived', false)
+            .order('purchased_at', { ascending: false })
+            .limit(30),
+      isLabelOnlyRequest
+        ? Promise.resolve({ data: null, error: null })
+        : authedSupabase
+            .from('pots')
+            .select(
+              'id, name, cooking_method, total_raw_grams, total_cooked_grams, planned_servings, consumed_fraction, total_kcal, total_protein_g, total_carb_g, total_fat_g',
+            )
+            .eq('user_id', authedUserId)
+            .eq('status', 'active')
+            .order('cooked_at', { ascending: false })
+            .limit(10),
+      isLabelOnlyRequest
+        ? Promise.resolve({ data: null, error: null })
+        : authedSupabase
+            .from('portion_units')
+            .select('unit_name, grams')
+            .is('food_id', null)
+            .limit(100),
     ]);
 
     if (idemRes.error) {
@@ -870,6 +890,65 @@ Deno.serve(async (req: Request): Promise<Response> => {
     latencyLlmMs = llmResult.latencyMs;
 
     const draft = llmResult.draft;
+
+    // 4b. Nhánh nhanh cho ảnh nhãn dinh dưỡng (intent === 'label' hoặc hint === 'label'):
+    //     Trả trực tiếp `label` đọc được (ngoại lệ ①), KHÔNG gọi embed() hay match_foods().
+    if (draft.intent === 'label' || isLabelOnlyRequest) {
+      if (!draft.label) {
+        throw new HttpError(
+          422,
+          'LABEL_NOT_FOUND',
+          'Không đọc được bảng dinh dưỡng trong ảnh. Hãy chụp gần và rõ bảng dinh dưỡng hơn.',
+        );
+      }
+
+      latencyEmbedMs = 0;
+      latencyMatchMs = 0;
+      const latencyTotalMs = Math.round(performance.now() - tTotal0);
+
+      const labelResponse: ParseResponse = {
+        request_id: requestId,
+        intent: 'label',
+        items: [],
+        label: draft.label,
+        ...(draft.question ? { questions: [draft.question] } : {}),
+        meta: {
+          model: llmResult.model,
+          escalated: llmResult.escalated,
+          latency_ms: {
+            llm: latencyLlmMs ?? 0,
+            embed: 0,
+            match: 0,
+            total: latencyTotalMs,
+          },
+        },
+      };
+
+      const validatedLabelResp = ParseResponseSchema.safeParse(labelResponse);
+      if (!validatedLabelResp.success) {
+        throw new HttpError(
+          500,
+          'RESPONSE_CONTRACT_ERROR',
+          'ParseResponse (label) không khớp schema chuẩn',
+          validatedLabelResp.error.issues,
+        );
+      }
+
+      await Promise.all([
+        logAiCall(true, null),
+        authedSupabase.from('idempotency_keys').upsert(
+          {
+            user_id: authedUserId,
+            key: idempotencyKey,
+            endpoint: '/parse',
+            response: validatedLabelResp.data,
+          },
+          { onConflict: 'user_id,key' },
+        ),
+      ]);
+
+      return jsonResponse(validatedLabelResp.data, 200);
+    }
 
     // 5. Chuẩn hóa danh sách món đầu ra từ LLM:
     //    - Đồng bộ pot_ref <-> items[] (chống cộng đúp khi ăn hỗn hợp từ Nồi + món khác)

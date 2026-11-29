@@ -1,9 +1,10 @@
-r"""Eval runner cho LẠNG (hỗ trợ --suite match và --suite parse cho text/audio).
+r"""Eval runner cho LẠNG (hỗ trợ --suite match và --suite parse cho text/audio/image_label).
 
 Chạy từ thư mục tools/:
   .\.venv\Scripts\python -m eval.run --suite match --modes trgm_only,hybrid
   .\.venv\Scripts\python -m eval.run --suite parse --dataset eval/datasets/parse_text_v1.jsonl
   .\.venv\Scripts\python -m eval.run --suite parse --dataset eval/datasets/parse_audio_v1.jsonl
+  .\.venv\Scripts\python -m eval.run --suite parse --dataset eval/datasets/parse_label_v1.jsonl
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from __future__ import annotations
 import argparse
 import base64
 import datetime as dt
+import io
 import json
 import sys
 import time
@@ -225,6 +227,37 @@ def fetch_ai_call_tokens(
     return rows[0].get("prompt_tokens"), rows[0].get("output_tokens")
 
 
+def _infer_image_mime(image_path: Path) -> str:
+    ext = image_path.suffix.lower()
+    if ext == ".png":
+        return "image/png"
+    if ext == ".webp":
+        return "image/webp"
+    return "image/jpeg"
+
+
+def prepare_image_base64(
+    image_path: Path,
+    max_long_edge: int = 1024,
+    jpeg_quality: int = 70,
+) -> tuple[str, str]:
+    """Đọc ảnh cục bộ; nếu có Pillow thì resize cạnh dài <= 1024px và nén JPEG 0.7 giống app mobile."""
+    try:
+        from PIL import Image, ImageOps  # type: ignore
+
+        with Image.open(image_path) as raw_img:
+            img = ImageOps.exif_transpose(raw_img).convert("RGB")
+            w, h = img.size
+            if max(w, h) > max_long_edge:
+                img.thumbnail((max_long_edge, max_long_edge), Image.Resampling.LANCZOS)
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=jpeg_quality, optimize=True)
+            return base64.b64encode(buf.getvalue()).decode("ascii"), "image/jpeg"
+    except ImportError:
+        raw_bytes = image_path.read_bytes()
+        return base64.b64encode(raw_bytes).decode("ascii"), _infer_image_mime(image_path)
+
+
 def run_parse_suite(
     client: httpx.Client,
     supabase_url: str,
@@ -238,8 +271,34 @@ def run_parse_suite(
 
     for row in dataset:
         sample_id = str(row["id"])
+        image_path_raw = row.get("image_path")
         audio_path_raw = row.get("audio_path")
-        if audio_path_raw:
+        default_hint = "auto"
+
+        if image_path_raw or row.get("sample_kind") == "image_label":
+            if not image_path_raw:
+                print(f"  [bỏ qua] {sample_id}: thiếu trường image_path")
+                skipped += 1
+                continue
+            image_file = EVAL_DIR / str(image_path_raw)
+            if not image_file.exists():
+                print(
+                    f"  [bỏ qua] {sample_id}: chưa có ảnh nhãn tại {image_file}"
+                )
+                skipped += 1
+                continue
+            b64_data, mime = prepare_image_base64(image_file)
+            if row.get("mime") and mime != "image/jpeg":
+                mime = str(row["mime"])
+            input_kind = "image_label"
+            default_hint = "label"
+            input_payload: dict[str, Any] = {
+                "kind": "image",
+                "media_b64": b64_data,
+                "mime": mime,
+            }
+            input_label = f"[image_label] {image_path_raw}"
+        elif audio_path_raw:
             audio_file = EVAL_DIR / str(audio_path_raw)
             if not audio_file.exists():
                 print(
@@ -249,7 +308,7 @@ def run_parse_suite(
                 continue
             b64_data = base64.b64encode(audio_file.read_bytes()).decode("ascii")
             input_kind = "audio"
-            input_payload: dict[str, Any] = {
+            input_payload = {
                 "kind": "audio",
                 "media_b64": b64_data,
                 "mime": str(row.get("mime", "audio/mp4")),
@@ -300,7 +359,7 @@ def run_parse_suite(
                 },
                 json={
                     "input": input_payload,
-                    "hint": row.get("hint", "auto"),
+                    "hint": row.get("hint", default_hint),
                     "client_time": now_iso,
                     "tz": "Asia/Ho_Chi_Minh",
                 },
@@ -348,6 +407,8 @@ def run_parse_suite(
                 latency_total_ms=float(lat.get("total", 0.0)),
                 prompt_tokens=prompt_tok,
                 output_tokens=output_tok,
+                expected_label=row.get("expected_label"),
+                actual_label=payload.get("label"),
             )
         )
 
@@ -500,6 +561,8 @@ def render_parse_report(
     now_str = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     lat = metrics["latency_ms"]
     cost = metrics["cost"]
+    lm = metrics.get("label_metrics")
+    is_pure_label = lm is not None and lm["total"] == metrics["total"]
 
     lines: list[str] = [
         f"# LẠNG — Báo cáo Eval `parse` ({dt.date.today().isoformat()})",
@@ -512,10 +575,31 @@ def render_parse_report(
         "| Chỉ số | Kết quả |",
         "|---|---:|",
         f"| **Intent Accuracy** | **{_fmt_pct(metrics['intent_accuracy'])}** ({metrics.get('intent_hits', 0)}/{metrics['total']}) |",
-        f"| **Item F1** (Precision / Recall) | **{metrics['item_f1']:.4f}** ({metrics['item_precision']:.4f} / {metrics['item_recall']:.4f}) |",
-        f"| **Gram MAE (%)** | **{metrics['gram_mae_pct']:.2f}%** |",
-        f"| **State (Sống/Chín) Accuracy** | **{_fmt_pct(metrics['state_accuracy'])}** |",
-        f"| **Flag Accuracy** (`ai_estimate`…) | `{_fmt_pct(metrics['flag_accuracy']) if metrics['flag_accuracy'] is not None else 'N/A'}` |",
+    ]
+
+    if lm is not None:
+        kcal_abs = f"{lm['kcal_mae_abs']:.2f} kcal" if lm["kcal_mae_abs"] is not None else "N/A"
+        kcal_pct = f"{lm['kcal_mae_pct']:.2f}%" if lm["kcal_mae_pct"] is not None else "N/A"
+        p_err = f"{lm['protein_mae_g']:.2f}g" if lm["protein_mae_g"] is not None else "N/A"
+        c_err = f"{lm['carb_mae_g']:.2f}g" if lm["carb_mae_g"] is not None else "N/A"
+        f_err = f"{lm['fat_mae_g']:.2f}g" if lm["fat_mae_g"] is not None else "N/A"
+        sg_err = f"{lm['serving_size_mae_pct']:.2f}%" if lm["serving_size_mae_pct"] is not None else "N/A"
+        lines.extend([
+            f"| **Label Basis Accuracy** | **{_fmt_pct(lm['basis_accuracy'])}** ({lm['basis_hits']}/{lm['total']}) |",
+            f"| **Label kcal MAE (abs / %)** | **{kcal_abs}** ({kcal_pct}) |",
+            f"| **Label Macro MAE (P / C / F)** | **{p_err} / {c_err} / {f_err}** |",
+            f"| **Serving Size MAE (%)** | `{sg_err}` |",
+        ])
+
+    if not is_pure_label:
+        lines.extend([
+            f"| **Item F1** (Precision / Recall) | **{metrics['item_f1']:.4f}** ({metrics['item_precision']:.4f} / {metrics['item_recall']:.4f}) |",
+            f"| **Gram MAE (%)** | **{metrics['gram_mae_pct']:.2f}%** |",
+            f"| **State (Sống/Chín) Accuracy** | **{_fmt_pct(metrics['state_accuracy'])}** |",
+            f"| **Flag Accuracy** (`ai_estimate`…) | `{_fmt_pct(metrics['flag_accuracy']) if metrics['flag_accuracy'] is not None else 'N/A'}` |",
+        ])
+
+    lines.extend([
         f"| **Số lượt nâng cấp `LLM_MODEL_HARD`** | `{metrics['escalated_count']}` |",
         "",
         "## 2. Độ trễ & Chi phí ước tính",
@@ -532,15 +616,41 @@ def render_parse_report(
         "",
         "## 3. Chi tiết từng mẫu",
         "",
-        "| ID | Loại | Khớp món | Item F1 | Gram MAE % | State | Total (ms) | LLM (ms) |",
-        "|---|---|---:|---:|---:|---:|---:|---:|",
-    ]
+    ])
 
-    for row in metrics["per_sample"]:
-        lines.append(
-            f"| `{row['id']}` | `{row['input_kind']}` | {row['matched']} | {row['item_f1']:.2f} "
-            f"| {row['gram_mae_pct']:.1f}% | {row['state_ok']} | {row['latency_total_ms']:.0f} | {row['latency_llm_ms']:.0f} |"
-        )
+    if is_pure_label:
+        lines.extend([
+            "| ID | Basis | kcal err | P / C / F err (g) | Total (ms) | LLM (ms) |",
+            "|---|---|---:|---:|---:|---:|",
+        ])
+        for row in metrics["per_sample"]:
+            basis_str = (
+                f"{'OK' if row.get('basis_ok') else 'ERR'} (`{row.get('actual_basis')}`)"
+            )
+            kcal_str = (
+                f"{row['kcal_err_abs']:.1f} ({row['kcal_err_pct']:.1f}%)"
+                if row.get("kcal_err_abs") is not None
+                else "N/A"
+            )
+            macro_str = (
+                f"{row['protein_err_g']:.1f} / {row['carb_err_g']:.1f} / {row['fat_err_g']:.1f}"
+                if row.get("protein_err_g") is not None
+                else "N/A"
+            )
+            lines.append(
+                f"| `{row['id']}` | {basis_str} | {kcal_str} | {macro_str} "
+                f"| {row['latency_total_ms']:.0f} | {row['latency_llm_ms']:.0f} |"
+            )
+    else:
+        lines.extend([
+            "| ID | Loại | Khớp món | Item F1 | Gram MAE % | State | Total (ms) | LLM (ms) |",
+            "|---|---|---:|---:|---:|---:|---:|---:|",
+        ])
+        for row in metrics["per_sample"]:
+            lines.append(
+                f"| `{row['id']}` | `{row['input_kind']}` | {row['matched']} | {row['item_f1']:.2f} "
+                f"| {row['gram_mae_pct']:.1f}% | {row['state_ok']} | {row['latency_total_ms']:.0f} | {row['latency_llm_ms']:.0f} |"
+            )
 
     lines.append("")
     return "\n".join(lines)
@@ -634,9 +744,9 @@ def main() -> None:
         print(f"[eval:match] Đã xuất báo cáo tại: {out_path}")
         return
 
-    # Suite parse (text hoặc audio)
+    # Suite parse (text, audio hoặc image_label)
     dataset_path = args.dataset or (DATASETS_DIR / "parse_text_v1.jsonl")
-    dataset = load_jsonl_dataset(dataset_path, ("id", "expected_intent", "expected_items"))
+    dataset = load_jsonl_dataset(dataset_path, ("id", "expected_intent"))
     print(f"[eval:parse] Đã nạp {len(dataset)} mẫu từ {dataset_path}")
 
     with httpx.Client(timeout=90.0) as client:
@@ -648,15 +758,33 @@ def main() -> None:
 
     lat = metrics["latency_ms"]
     cost = metrics["cost"]
-    print(
-        f"  -> parse ({metrics['total']} mẫu, bỏ qua {skipped}) "
-        f"| Intent: {_fmt_pct(metrics['intent_accuracy'])} "
-        f"| Item F1: {metrics['item_f1']:.4f} "
-        f"| Gram MAE: {metrics['gram_mae_pct']:.1f}% "
-        f"| State: {_fmt_pct(metrics['state_accuracy'])} "
-        f"| p50 total: {lat['total']['p50']:.0f}ms (llm {lat['llm']['p50']:.0f}ms / embed {lat['embed']['p50']:.0f}ms / match {lat['match']['p50']:.0f}ms) "
-        f"| ~${cost['mean_usd']:.6f}/call"
-    )
+    lm = metrics.get("label_metrics")
+    if lm is not None and lm["total"] == metrics["total"]:
+        kcal_mae = f"{lm['kcal_mae_abs']:.1f}kcal ({lm['kcal_mae_pct']:.1f}%)" if lm["kcal_mae_abs"] is not None else "N/A"
+        macro_mae = (
+            f"P {lm['protein_mae_g']:.1f}g / C {lm['carb_mae_g']:.1f}g / F {lm['fat_mae_g']:.1f}g"
+            if lm["protein_mae_g"] is not None
+            else "N/A"
+        )
+        print(
+            f"  -> parse:label ({metrics['total']} mẫu, bỏ qua {skipped}) "
+            f"| Intent: {_fmt_pct(metrics['intent_accuracy'])} "
+            f"| Basis: {_fmt_pct(lm['basis_accuracy'])} "
+            f"| kcal MAE: {kcal_mae} "
+            f"| Macro MAE: {macro_mae} "
+            f"| p50 total: {lat['total']['p50']:.0f}ms (llm {lat['llm']['p50']:.0f}ms) "
+            f"| ~${cost['mean_usd']:.6f}/call"
+        )
+    else:
+        print(
+            f"  -> parse ({metrics['total']} mẫu, bỏ qua {skipped}) "
+            f"| Intent: {_fmt_pct(metrics['intent_accuracy'])} "
+            f"| Item F1: {metrics['item_f1']:.4f} "
+            f"| Gram MAE: {metrics['gram_mae_pct']:.1f}% "
+            f"| State: {_fmt_pct(metrics['state_accuracy'])} "
+            f"| p50 total: {lat['total']['p50']:.0f}ms (llm {lat['llm']['p50']:.0f}ms / embed {lat['embed']['p50']:.0f}ms / match {lat['match']['p50']:.0f}ms) "
+            f"| ~${cost['mean_usd']:.6f}/call"
+        )
 
     report_md = render_parse_report(dataset_path, metrics, skipped)
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)

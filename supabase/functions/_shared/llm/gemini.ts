@@ -79,6 +79,33 @@ const GEMINI_PARSE_RESPONSE_SCHEMA = {
         },
       },
     },
+    label: {
+      type: 'OBJECT',
+      required: [
+        'product_name',
+        'basis',
+        'kcal',
+        'protein_g',
+        'carb_g',
+        'fat_g',
+        'confidence',
+      ],
+      properties: {
+        product_name: { type: 'STRING' },
+        brand: { type: 'STRING' },
+        basis: {
+          type: 'STRING',
+          enum: ['per_100g', 'per_serving'],
+        },
+        serving_size_g: { type: 'NUMBER' },
+        serving_label: { type: 'STRING' },
+        kcal: { type: 'NUMBER' },
+        protein_g: { type: 'NUMBER' },
+        carb_g: { type: 'NUMBER' },
+        fat_g: { type: 'NUMBER' },
+        confidence: { type: 'NUMBER' },
+      },
+    },
     pot_ref: {
       type: 'OBJECT',
       required: ['pot_id', 'pot_name'],
@@ -174,11 +201,24 @@ interface GeminiBatchEmbedResponse {
 }
 
 function calcAvgConfidence(draft: LlmRawDraft): number {
+  if (draft.intent === 'label') {
+    return draft.label ? draft.label.confidence : 0;
+  }
   if (draft.items.length === 0) {
     return draft.label ? draft.label.confidence : 0.5;
   }
   const sum = draft.items.reduce((acc, item) => acc + item.confidence, 0);
   return sum / draft.items.length;
+}
+
+function shouldEscalateDraft(draft: LlmRawDraft, ctx: PromptContext): boolean {
+  if (ctx.hint === 'label' || draft.intent === 'label') {
+    if (!draft.label) return true;
+    if (draft.label.confidence < ESCALATION_CONFIDENCE_THRESHOLD) return true;
+    if (draft.label.basis === 'per_serving' && !draft.label.serving_size_g) return true;
+    return false;
+  }
+  return calcAvgConfidence(draft) < ESCALATION_CONFIDENCE_THRESHOLD;
 }
 
 function isUuidString(value: unknown): value is string {
@@ -214,6 +254,50 @@ function sanitizeDraftRaw(raw: unknown): unknown {
         delete potRef.cooked_grams;
       }
       obj.pot_ref = potRef;
+    }
+  }
+
+  if (obj.label && typeof obj.label === 'object') {
+    const label = { ...(obj.label as Record<string, unknown>) };
+    if (typeof label.product_name === 'string') {
+      label.product_name = label.product_name.trim();
+    }
+    if (typeof label.brand === 'string') {
+      const trimmed = label.brand.trim();
+      if (!trimmed) delete label.brand;
+      else label.brand = trimmed;
+    } else if (label.brand !== undefined) {
+      delete label.brand;
+    }
+    if (typeof label.serving_label === 'string') {
+      const trimmed = label.serving_label.trim();
+      if (!trimmed) delete label.serving_label;
+      else label.serving_label = trimmed;
+    } else if (label.serving_label !== undefined) {
+      delete label.serving_label;
+    }
+    if (
+      typeof label.serving_size_g !== 'number' ||
+      !Number.isFinite(label.serving_size_g) ||
+      label.serving_size_g <= 0
+    ) {
+      delete label.serving_size_g;
+    }
+    for (const numKey of ['kcal', 'protein_g', 'carb_g', 'fat_g'] as const) {
+      if (typeof label[numKey] === 'number' && label[numKey] < 0) {
+        label[numKey] = 0;
+      }
+    }
+    if (typeof label.confidence === 'number') {
+      label.confidence = Math.max(0, Math.min(1, label.confidence));
+    }
+    if (
+      obj.intent !== 'label' &&
+      (typeof label.product_name !== 'string' || !label.product_name)
+    ) {
+      delete obj.label;
+    } else {
+      obj.label = label;
     }
   }
 
@@ -264,7 +348,7 @@ export class GeminiProvider implements LlmProvider {
     const t0 = performance.now();
 
     const parts: Array<Record<string, unknown>> = [
-      { text: buildParseUserText(input) },
+      { text: buildParseUserText(input, ctx.hint) },
     ];
     if ((input.kind === 'audio' || input.kind === 'image') && input.media_b64 && input.mime) {
       // Gemini REST API chấp nhận audio/mp4 cho container .m4a (audio/m4a đôi khi bị từ chối)
@@ -410,7 +494,7 @@ export class GeminiProvider implements LlmProvider {
     const needsEscalation =
       firstNetworkError !== null ||
       !firstAttempt?.draft ||
-      calcAvgConfidence(firstAttempt.draft) < ESCALATION_CONFIDENCE_THRESHOLD;
+      shouldEscalateDraft(firstAttempt.draft, ctx);
 
     if (!needsEscalation && firstAttempt?.draft) {
       return {

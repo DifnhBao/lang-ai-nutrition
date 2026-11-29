@@ -283,7 +283,7 @@ def estimate_call_cost_usd(
 @dataclass(frozen=True)
 class ParseEvalItem:
     id: str
-    input_kind: str  # 'text' | 'audio'
+    input_kind: str  # 'text' | 'audio' | 'image_label'
     input_label: str
     expected_intent: str
     expected_items: tuple[Mapping[str, Any], ...]
@@ -299,6 +299,46 @@ class ParseEvalItem:
     latency_total_ms: float
     prompt_tokens: int | None = None
     output_tokens: int | None = None
+    expected_label: Mapping[str, Any] | None = None
+    actual_label: Mapping[str, Any] | None = None
+
+
+def _label_to_per_100g(label: Mapping[str, Any]) -> dict[str, float] | None:
+    """Quy đổi bản ghi nhãn về /100g để so sánh công bằng kể cả khi khác basis."""
+    basis = str(label.get("basis") or "")
+    try:
+        kcal = float(label["kcal"])
+        protein_g = float(label["protein_g"])
+        carb_g = float(label["carb_g"])
+        fat_g = float(label["fat_g"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+    if basis == "per_100g":
+        return {
+            "kcal": kcal,
+            "protein_g": protein_g,
+            "carb_g": carb_g,
+            "fat_g": fat_g,
+        }
+    if basis == "per_serving":
+        serving_g = label.get("serving_size_g")
+        if serving_g is None:
+            return None
+        try:
+            sg = float(serving_g)
+        except (TypeError, ValueError):
+            return None
+        if sg <= 0:
+            return None
+        ratio = 100.0 / sg
+        return {
+            "kcal": kcal * ratio,
+            "protein_g": protein_g * ratio,
+            "carb_g": carb_g * ratio,
+            "fat_g": fat_g * ratio,
+        }
+    return None
 
 
 def _item_match_similarity(
@@ -376,6 +416,7 @@ def compute_parse_metrics(records: Sequence[ParseEvalItem]) -> dict[str, Any]:
             "gram_mae_pct": 0.0,
             "state_accuracy": 0.0,
             "flag_accuracy": None,
+            "label_metrics": None,
             "escalated_count": 0,
             "latency_ms": {
                 "llm": {"p50": 0.0, "p95": 0.0},
@@ -402,6 +443,16 @@ def compute_parse_metrics(records: Sequence[ParseEvalItem]) -> dict[str, Any]:
     flag_hits = 0
     flag_total = 0
     escalated_count = 0
+
+    label_total = 0
+    label_extracted = 0
+    label_basis_hits = 0
+    label_serving_errs_pct: list[float] = []
+    label_kcal_errs_abs: list[float] = []
+    label_kcal_errs_pct: list[float] = []
+    label_protein_errs_g: list[float] = []
+    label_carb_errs_g: list[float] = []
+    label_fat_errs_g: list[float] = []
 
     lat_llm: list[float] = []
     lat_embed: list[float] = []
@@ -457,24 +508,138 @@ def compute_parse_metrics(records: Sequence[ParseEvalItem]) -> dict[str, Any]:
         s_prec = s_tp / s_pred if s_pred > 0 else 0.0
         s_rec = s_tp / s_exp if s_exp > 0 else 0.0
         s_f1 = (2 * s_prec * s_rec / (s_prec + s_rec)) if (s_prec + s_rec) > 0 else 0.0
-        per_sample.append(
-            {
-                "id": rec.id,
-                "input_kind": rec.input_kind,
-                "input_label": rec.input_label,
-                "transcript": rec.actual_transcript,
-                "intent_ok": intent_ok,
-                "item_f1": round(s_f1, 4),
-                "matched": f"{s_tp}/{s_exp}",
-                "gram_mae_pct": round(sum(sample_gram_errs) / len(sample_gram_errs), 1)
-                if sample_gram_errs
-                else 0.0,
-                "state_ok": f"{sample_state_ok}/{s_tp}",
-                "latency_total_ms": round(rec.latency_total_ms, 0),
-                "latency_llm_ms": round(rec.latency_llm_ms, 0),
-                "cost_usd": call_cost,
-            }
-        )
+
+        sample_row: dict[str, Any] = {
+            "id": rec.id,
+            "input_kind": rec.input_kind,
+            "input_label": rec.input_label,
+            "transcript": rec.actual_transcript,
+            "intent_ok": intent_ok,
+            "item_f1": round(s_f1, 4),
+            "matched": f"{s_tp}/{s_exp}",
+            "gram_mae_pct": round(sum(sample_gram_errs) / len(sample_gram_errs), 1)
+            if sample_gram_errs
+            else 0.0,
+            "state_ok": f"{sample_state_ok}/{s_tp}",
+            "latency_total_ms": round(rec.latency_total_ms, 0),
+            "latency_llm_ms": round(rec.latency_llm_ms, 0),
+            "cost_usd": call_cost,
+        }
+
+        if rec.expected_label is not None:
+            label_total += 1
+            exp_lbl = rec.expected_label
+            act_lbl = rec.actual_label
+            basis_ok = False
+            kcal_err_abs: float | None = None
+            kcal_err_pct: float | None = None
+            protein_err_g: float | None = None
+            carb_err_g: float | None = None
+            fat_err_g: float | None = None
+
+            if act_lbl is not None:
+                label_extracted += 1
+                basis_ok = str(act_lbl.get("basis", "")) == str(exp_lbl.get("basis", ""))
+                if basis_ok:
+                    label_basis_hits += 1
+
+                exp_sg = exp_lbl.get("serving_size_g")
+                act_sg = act_lbl.get("serving_size_g")
+                if exp_sg is not None and float(exp_sg) > 0 and act_sg is not None:
+                    sg_err = abs(float(act_sg) - float(exp_sg)) / float(exp_sg) * 100.0
+                    label_serving_errs_pct.append(sg_err)
+
+                # So sánh trực tiếp nếu cùng basis; nếu khác basis thì quy chuẩn /100g để đo độ chính xác số đọc
+                if basis_ok:
+                    cmp_exp = {
+                        "kcal": float(exp_lbl.get("kcal", 0.0)),
+                        "protein_g": float(exp_lbl.get("protein_g", 0.0)),
+                        "carb_g": float(exp_lbl.get("carb_g", 0.0)),
+                        "fat_g": float(exp_lbl.get("fat_g", 0.0)),
+                    }
+                    cmp_act = {
+                        "kcal": float(act_lbl.get("kcal", 0.0)),
+                        "protein_g": float(act_lbl.get("protein_g", 0.0)),
+                        "carb_g": float(act_lbl.get("carb_g", 0.0)),
+                        "fat_g": float(act_lbl.get("fat_g", 0.0)),
+                    }
+                else:
+                    cmp_exp = _label_to_per_100g(exp_lbl)
+                    cmp_act = _label_to_per_100g(act_lbl)
+
+                if cmp_exp is not None and cmp_act is not None:
+                    kcal_err_abs = abs(cmp_act["kcal"] - cmp_exp["kcal"])
+                    kcal_err_pct = (
+                        (kcal_err_abs / cmp_exp["kcal"] * 100.0)
+                        if cmp_exp["kcal"] > 0
+                        else (0.0 if kcal_err_abs == 0 else 100.0)
+                    )
+                    protein_err_g = abs(cmp_act["protein_g"] - cmp_exp["protein_g"])
+                    carb_err_g = abs(cmp_act["carb_g"] - cmp_exp["carb_g"])
+                    fat_err_g = abs(cmp_act["fat_g"] - cmp_exp["fat_g"])
+
+                    label_kcal_errs_abs.append(kcal_err_abs)
+                    label_kcal_errs_pct.append(kcal_err_pct)
+                    label_protein_errs_g.append(protein_err_g)
+                    label_carb_errs_g.append(carb_err_g)
+                    label_fat_errs_g.append(fat_err_g)
+
+            sample_row["label_extracted"] = act_lbl is not None
+            sample_row["basis_ok"] = basis_ok
+            sample_row["expected_basis"] = exp_lbl.get("basis")
+            sample_row["actual_basis"] = act_lbl.get("basis") if act_lbl else None
+            sample_row["kcal_err_abs"] = (
+                round(kcal_err_abs, 1) if kcal_err_abs is not None else None
+            )
+            sample_row["kcal_err_pct"] = (
+                round(kcal_err_pct, 1) if kcal_err_pct is not None else None
+            )
+            sample_row["protein_err_g"] = (
+                round(protein_err_g, 2) if protein_err_g is not None else None
+            )
+            sample_row["carb_err_g"] = (
+                round(carb_err_g, 2) if carb_err_g is not None else None
+            )
+            sample_row["fat_err_g"] = (
+                round(fat_err_g, 2) if fat_err_g is not None else None
+            )
+
+        per_sample.append(sample_row)
+
+    label_metrics: dict[str, Any] | None = None
+    if label_total > 0:
+        all_macro_errs = label_protein_errs_g + label_carb_errs_g + label_fat_errs_g
+        label_metrics = {
+            "total": label_total,
+            "extracted_count": label_extracted,
+            "basis_hits": label_basis_hits,
+            "basis_accuracy": round(label_basis_hits / label_total, 4),
+            "serving_size_mae_pct": round(
+                sum(label_serving_errs_pct) / len(label_serving_errs_pct), 2
+            )
+            if label_serving_errs_pct
+            else None,
+            "kcal_mae_abs": round(sum(label_kcal_errs_abs) / len(label_kcal_errs_abs), 2)
+            if label_kcal_errs_abs
+            else None,
+            "kcal_mae_pct": round(sum(label_kcal_errs_pct) / len(label_kcal_errs_pct), 2)
+            if label_kcal_errs_pct
+            else None,
+            "protein_mae_g": round(
+                sum(label_protein_errs_g) / len(label_protein_errs_g), 2
+            )
+            if label_protein_errs_g
+            else None,
+            "carb_mae_g": round(sum(label_carb_errs_g) / len(label_carb_errs_g), 2)
+            if label_carb_errs_g
+            else None,
+            "fat_mae_g": round(sum(label_fat_errs_g) / len(label_fat_errs_g), 2)
+            if label_fat_errs_g
+            else None,
+            "macro_mae_g": round(sum(all_macro_errs) / len(all_macro_errs), 2)
+            if all_macro_errs
+            else None,
+        }
 
     precision = tp / total_pred if total_pred > 0 else 0.0
     recall = tp / total_exp if total_exp > 0 else 0.0
@@ -496,6 +661,7 @@ def compute_parse_metrics(records: Sequence[ParseEvalItem]) -> dict[str, Any]:
         else 0.0,
         "state_accuracy": round(state_hits / state_total, 4) if state_total > 0 else 0.0,
         "flag_accuracy": round(flag_hits / flag_total, 4) if flag_total > 0 else None,
+        "label_metrics": label_metrics,
         "escalated_count": escalated_count,
         "latency_ms": {
             "llm": {

@@ -174,6 +174,100 @@ class TestEvalMetrics(unittest.TestCase):
             places=5,
         )
 
+    def test_compute_parse_metrics_image_label(self) -> None:
+        rec1 = ParseEvalItem(
+            id="pl01",
+            input_kind="image_label",
+            input_label="[image_label] images/pl01.jpg",
+            expected_intent="label",
+            expected_items=(),
+            tags=("label", "whey"),
+            actual_intent="label",
+            actual_transcript=None,
+            actual_items=(),
+            model="gemini-3.5-flash-lite",
+            escalated=False,
+            latency_llm_ms=1400.0,
+            latency_embed_ms=0.0,
+            latency_match_ms=0.0,
+            latency_total_ms=1650.0,
+            prompt_tokens=900,
+            output_tokens=120,
+            expected_label={
+                "product_name": "Whey Gold Standard",
+                "basis": "per_serving",
+                "serving_size_g": 30,
+                "kcal": 120,
+                "protein_g": 24,
+                "carb_g": 3,
+                "fat_g": 1.5,
+            },
+            actual_label={
+                "product_name": "Whey Gold Standard",
+                "basis": "per_serving",
+                "serving_size_g": 30,
+                "kcal": 120,
+                "protein_g": 24,
+                "carb_g": 3,
+                "fat_g": 1.5,
+                "confidence": 0.96,
+            },
+        )
+        # Mẫu 2: nhãn 2 cột, expected là per_100g nhưng AI đọc theo per_serving (30g -> quy chuẩn /100g khớp hoàn toàn)
+        rec2 = ParseEvalItem(
+            id="pl02",
+            input_kind="image_label",
+            input_label="[image_label] images/pl02.jpg",
+            expected_intent="label",
+            expected_items=(),
+            tags=("label", "dual_column"),
+            actual_intent="label",
+            actual_transcript=None,
+            actual_items=(),
+            model="gemini-3.5-flash-lite",
+            escalated=False,
+            latency_llm_ms=1600.0,
+            latency_embed_ms=0.0,
+            latency_match_ms=0.0,
+            latency_total_ms=1850.0,
+            prompt_tokens=950,
+            output_tokens=130,
+            expected_label={
+                "product_name": "Yến mạch",
+                "basis": "per_100g",
+                "serving_size_g": 50,
+                "kcal": 380,
+                "protein_g": 12,
+                "carb_g": 66,
+                "fat_g": 7,
+            },
+            actual_label={
+                "product_name": "Yến mạch",
+                "basis": "per_serving",
+                "serving_size_g": 50,
+                "kcal": 195,  # /100g = 390 -> lệch 10 kcal (2.63%)
+                "protein_g": 6,  # /100g = 12 -> lệch 0g
+                "carb_g": 34,  # /100g = 68 -> lệch 2g
+                "fat_g": 3.5,  # /100g = 7 -> lệch 0g
+                "confidence": 0.9,
+            },
+        )
+
+        m = compute_parse_metrics([rec1, rec2])
+        self.assertEqual(m["total"], 2)
+        self.assertAlmostEqual(m["intent_accuracy"], 1.0)
+        lm = m["label_metrics"]
+        self.assertIsNotNone(lm)
+        self.assertEqual(lm["total"], 2)
+        self.assertEqual(lm["basis_hits"], 1)
+        self.assertAlmostEqual(lm["basis_accuracy"], 0.5)
+        self.assertAlmostEqual(lm["kcal_mae_abs"], 5.0)
+        self.assertAlmostEqual(lm["protein_mae_g"], 0.0)
+        self.assertAlmostEqual(lm["carb_mae_g"], 1.0)
+        self.assertAlmostEqual(lm["fat_mae_g"], 0.0)
+        self.assertAlmostEqual(lm["serving_size_mae_pct"], 0.0)
+        self.assertAlmostEqual(m["latency_ms"]["total"]["p50"], 1750.0)
+
 
 if __name__ == "__main__":
     unittest.main()

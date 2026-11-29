@@ -21,13 +21,26 @@ interface CaptureBarProps {
   onVoiceCaptured: (result: { uri: string; durationMs: number }) => void;
   onVoiceShortTap: () => void;
   onVoiceError: (message: string) => void;
+  onOpenCamera: () => void;
+}
+
+/** Biểu tượng máy ảnh tối giản vẽ bằng View thuần RN */
+function CameraGlyph() {
+  return (
+    <View style={styles.camWrap}>
+      <View style={styles.camBump} />
+      <View style={styles.camBody}>
+        <View style={styles.camLens} />
+      </View>
+    </View>
+  );
 }
 
 /**
  * Thanh nhập liệu đa phương thức neo vùng ngón cái (đáy màn hình Hôm nay):
+ * - Nút Camera (44×44px) chụp nhãn dinh dưỡng
  * - Gõ chữ tự nhiên -> nút gửi tròn `↑`
  * - Để trống -> bấm 1 lần nút Micro để bắt đầu nói, bấm lại nút Dừng (■) để kết thúc & gửi
- * Chừa vị trí gọn sẵn để M5 gắn nút Camera chụp nhãn/hóa đơn.
  */
 export function CaptureBar({
   loading,
@@ -35,6 +48,7 @@ export function CaptureBar({
   onVoiceCaptured,
   onVoiceShortTap,
   onVoiceError,
+  onOpenCamera,
 }: CaptureBarProps) {
   const [text, setText] = useState('');
   const [cancelSignal, setCancelSignal] = useState(0);
@@ -85,19 +99,38 @@ export function CaptureBar({
             </Pressable>
           </View>
         ) : (
-          <TextInput
-            style={styles.input}
-            placeholder="Hôm nay bạn ăn gì?"
-            placeholderTextColor={COLORS.inkSubtle}
-            value={text}
-            onChangeText={setText}
-            multiline
-            maxLength={400}
-            editable={!loading}
-            returnKeyType="send"
-            blurOnSubmit
-            onSubmitEditing={() => void handleSend()}
-          />
+          <>
+            <Pressable
+              style={({ pressed }) => [
+                styles.cameraBtn,
+                pressed && !loading && styles.cameraBtnPressed,
+                loading && styles.cameraBtnDisabled,
+              ]}
+              disabled={loading}
+              onPress={() => {
+                Keyboard.dismiss();
+                onOpenCamera();
+              }}
+              accessibilityLabel="Chụp ảnh nhãn dinh dưỡng"
+              accessibilityRole="button"
+            >
+              <CameraGlyph />
+            </Pressable>
+
+            <TextInput
+              style={styles.input}
+              placeholder="Hôm nay bạn ăn gì?"
+              placeholderTextColor={COLORS.inkSubtle}
+              value={text}
+              onChangeText={setText}
+              multiline
+              maxLength={400}
+              editable={!loading}
+              returnKeyType="send"
+              blurOnSubmit
+              onSubmitEditing={() => void handleSend()}
+            />
+          </>
         )}
 
         {hasText && !voiceState.isRecording ? (
@@ -149,26 +182,75 @@ const styles = StyleSheet.create({
     borderRadius: 26,
     borderWidth: 1,
     borderColor: COLORS.borderStrong,
-    paddingLeft: 16,
+    paddingLeft: 6,
     paddingRight: 6,
-    paddingVertical: 6,
-    gap: 8,
+    paddingVertical: 5,
+    gap: 6,
     ...CARD_SHADOW,
   },
   composerRecording: {
     alignItems: 'center',
+    paddingLeft: 14,
     borderColor: COLORS.brand,
     backgroundColor: COLORS.brandSoft,
+  },
+  cameraBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cameraBtnPressed: {
+    opacity: 0.78,
+    transform: [{ scale: 0.96 }],
+  },
+  cameraBtnDisabled: {
+    opacity: 0.45,
+  },
+  camWrap: {
+    width: 22,
+    height: 19,
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+  },
+  camBump: {
+    width: 8,
+    height: 3,
+    borderTopLeftRadius: 2,
+    borderTopRightRadius: 2,
+    backgroundColor: COLORS.inkSecondary,
+    marginBottom: -1,
+  },
+  camBody: {
+    width: 20,
+    height: 15,
+    borderRadius: 4,
+    borderWidth: 1.8,
+    borderColor: COLORS.inkSecondary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  camLens: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    borderWidth: 1.6,
+    borderColor: COLORS.inkSecondary,
   },
   input: {
     flex: 1,
     fontSize: 15,
     lineHeight: 21,
     color: COLORS.ink,
-    minHeight: 38,
+    minHeight: 44,
     maxHeight: 96,
-    paddingTop: 8,
-    paddingBottom: 8,
+    paddingTop: 10,
+    paddingBottom: 10,
+    paddingHorizontal: 4,
   },
   recordingStrip: {
     flex: 1,

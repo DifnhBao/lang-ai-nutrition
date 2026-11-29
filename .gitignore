@@ -48,3 +48,10 @@ tools/eval/audio/*.aac
 tools/eval/audio/*.wav
 tools/eval/audio/*.mp3
 tools/eval/audio/*.ogg
+
+# Eval label / receipt images (giữ ảnh thật ở cục bộ, không đẩy lên git)
+tools/eval/images/*.jpg
+tools/eval/images/*.jpeg
+tools/eval/images/*.png
+tools/eval/images/*.webp
+tools/eval/images/*.heic

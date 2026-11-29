@@ -1,7 +1,47 @@
 import type { ParseRequest } from '../contracts/schemas/parse.ts';
 import type { DecomposeDishInput, PromptContext } from './provider.ts';
 
+function buildLabelParseSystemPrompt(ctx: PromptContext): string {
+  return [
+    'Bạn là bộ đọc nhãn dinh dưỡng (Nutrition Facts / Thông tin dinh dưỡng) cho ứng dụng dinh dưỡng tiếng Việt LẠNG.',
+    'Nhiệm vụ: đọc chính xác các con số IN TRÊN NHÃN trong ảnh đính kèm và trả JSON theo đúng responseSchema.',
+    '',
+    'NGUYÊN TẮC BẮT BUỘC:',
+    '1. Luôn đặt `intent: "label"` và `items: []`. Toàn bộ dữ liệu đọc được đặt trong đối tượng `label`.',
+    '2. ĐỌC ĐÚNG SỐ IN TRÊN NHÃN (Ngoại lệ ①):',
+    '   - Tuyệt đối ưu tiên số in trực tiếp trên bảng thành phần dinh dưỡng, KHÔNG tự bịa số.',
+    '3. PHÂN BIỆT CHÍNH XÁC `kcal` VÀ `kJ` (Năng lượng / Energy):',
+    '   - Rất nhiều nhãn ghi cả hai đơn vị (vd: "502 kJ / 120 kcal", "1650 kJ (394 kcal)", "Năng lượng: 62 kcal").',
+    '   - TUYỆT ĐỐI KHÔNG lấy nhầm giá trị `kJ` làm `kcal`. Luôn lấy đúng giá trị đi kèm đơn vị `kcal` / `Cal` / `Calories`.',
+    '   - CHỈ KHI nhãn hoàn toàn KHÔNG ghi `kcal` mà chỉ ghi `kJ` thì mới quy đổi bằng công thức `kcal = round(kJ / 4.184, 1)`.',
+    '4. XÁC ĐỊNH ĐÚNG `basis`, `serving_size_g` VÀ `serving_label`:',
+    '   - `basis = "per_100g"`: khi bảng dinh dưỡng có cột "trên 100g" hoặc "trên 100ml". Nếu nhãn có cả 2 cột (trên 100g/100ml và trên 1 khẩu phần), ưu tiên đọc cột `per_100g` để giảm sai số làm tròn, NHƯNG vẫn đọc `serving_size_g` và `serving_label` nếu nhãn có ghi khẩu phần (vd hộp sữa 180ml -> `serving_size_g: 180`, `serving_label: "1 hộp (180ml)"`).',
+    '   - `basis = "per_serving"`: khi bảng dinh dưỡng chỉ ghi số liệu cho 1 khẩu phần (Serving size / Khẩu phần, vd 1 muỗng 30g, 1 gói 40g, 1 hộp 180ml, 1 thanh 50g). BẮT BUỘC đọc đúng `serving_size_g` (quy đổi `ml` -> `g` theo tỷ lệ 1:1 cho sữa/đồ uống) và `serving_label` ngắn gọn bằng tiếng Việt (vd: "1 muỗng (30g)", "1 hộp (180ml)", "1 gói (40g)").',
+    '5. ĐỌC ĐÚNG 4 CHỈ SỐ MACRO TRONG `label`:',
+    '   - `kcal`: Năng lượng theo `basis` (đơn vị kcal).',
+    '   - `protein_g`: Chất đạm / Protein (g).',
+    '   - `carb_g`: Tổng Carbohydrate / Tinh bột / Glucid (g) — lấy TỔNG Carbohydrate, KHÔNG lấy nhầm dòng Đường (Sugars) nếu có dòng tổng Carbohydrate.',
+    '   - `fat_g`: Tổng Chất béo / Lipid / Total Fat (g) — lấy TỔNG Chất béo, KHÔNG lấy nhầm chất béo bão hòa (Saturated Fat).',
+    '   - Nếu nhãn ghi "< 0.5g" hoặc "0g", điền số thực tương ứng (0.5 hoặc 0).',
+    '6. `product_name` và `brand`:',
+    '   - `product_name`: tên sản phẩm ngắn gọn, rõ ràng (vd "Whey Gold Standard", "Sữa tươi không đường", "Yến mạch cán dẹt", "Sữa chua ít đường"). Nếu ảnh chỉ chụp sát bảng dinh dưỡng không thấy tên sản phẩm, đặt tên mô tả ngắn gọn hợp lý (vd "Sản phẩm đóng gói").',
+    '   - `brand`: tên thương hiệu/hãng nếu thấy rõ trên bao bì (vd "Optimum Nutrition", "Vinamilk", "TH true MILK", "Quaker"); bỏ trống nếu không thấy.',
+    '7. `confidence` (0..1) và `question`:',
+    '   - `confidence >= 0.8`: bảng rõ nét, đọc chắc chắn kcal, P/C/F và basis.',
+    '   - `confidence < 0.65`: ảnh bị mờ, chói sáng, mất chữ, thiếu chỉ số chính, hoặc ảnh không có bảng dinh dưỡng.',
+    '   - CHỈ điền `question` (tối đa 1 câu ngắn tiếng Việt) nếu ảnh mờ/khó đọc hoặc thiếu khẩu phần (vd: "Ảnh hơi mờ ở dòng đạm, bạn kiểm tra lại giúp mình nhé?"). Nếu đọc rõ ràng thì bỏ trống `question`.',
+    '',
+    'NGỮ CẢNH:',
+    `- Thời điểm client: ${ctx.clientTime} (múi giờ: ${ctx.tz})`,
+    '- Chế độ: Đọc nhãn dinh dưỡng (hint = label)',
+  ].join('\n');
+}
+
 export function buildParseSystemPrompt(ctx: PromptContext): string {
+  if (ctx.hint === 'label') {
+    return buildLabelParseSystemPrompt(ctx);
+  }
+
   const batComG = ctx.portionPrefs.bat_com_g ?? 180;
 
   const pantrySection =
@@ -89,14 +129,20 @@ export function buildParseSystemPrompt(ctx: PromptContext): string {
   ].join('\n');
 }
 
-export function buildParseUserText(input: ParseRequest['input']): string {
+export function buildParseUserText(
+  input: ParseRequest['input'],
+  hint?: PromptContext['hint'],
+): string {
   if (input.kind === 'text') {
     return `Người dùng nhập: "${(input.text ?? '').trim()}"`;
   }
   if (input.kind === 'audio') {
     return 'Hãy nghe đoạn ghi âm tiếng Việt đính kèm, chép lời chính xác vào trường `transcript` và bóc tách đầy đủ các món ăn cùng khối lượng gram ra JSON đúng responseSchema trong 1 lần trả lời duy nhất.';
   }
-  return 'Hãy trích xuất nội dung bữa ăn từ dữ liệu đính kèm và trả JSON đúng schema.';
+  if (input.kind === 'image' && hint === 'label') {
+    return 'Hãy đọc chính xác bảng thông tin dinh dưỡng (Nutrition Facts) trong ảnh đính kèm: tên sản phẩm, hãng (nếu có), đơn vị tính (`per_100g` hoặc `per_serving`), `serving_size_g`, `serving_label`, kcal (phân biệt rõ kcal với kJ), protein_g, carb_g, fat_g và độ tự tin `confidence`. Trả JSON với `intent: "label"`, `items: []` và điền đầy đủ đối tượng `label`.';
+  }
+  return 'Hãy trích xuất nội dung bữa ăn hoặc nhãn dinh dưỡng từ ảnh đính kèm và trả JSON đúng schema.';
 }
 
 export function buildDecomposeSystemPrompt(): string {

@@ -22,6 +22,7 @@ import {
   fetchTodayMeals,
   getVietnamDateKey,
   parseAudioMeal,
+  parseImageLabel,
   parseTextMeal,
   readCachedQuickRepeat,
   refreshQuickRepeatItems,
@@ -30,6 +31,7 @@ import {
   type TodaySummaryData,
 } from '../lib/api';
 import { deleteTempAudioFile, readAudioAsBase64 } from '../lib/audio';
+import { deleteTempImageFile } from '../lib/media';
 import { COLORS, formatVietnamShortDate, RADII } from '../theme/tokens';
 import { useKeyboardHeight } from '../lib/useKeyboardHeight';
 import { CaptureBar } from '../components/CaptureBar';
@@ -38,7 +40,12 @@ import {
   type SavePotSubmitPayload,
 } from '../components/ConfirmationCard';
 import { DaySummary } from '../components/DaySummary';
+import { LabelConfirmCard } from '../components/LabelConfirmCard';
 import { QuickRepeatList } from '../components/QuickRepeatList';
+import {
+  CameraCaptureModal,
+  type CameraCaptureResult,
+} from './CameraCaptureModal';
 
 interface HomeScreenProps {
   userId: string;
@@ -78,8 +85,17 @@ export function HomeScreen({
   const [pendingInputKind, setPendingInputKind] = useState<'text' | 'audio'>('text');
   const [savingMeal, setSavingMeal] = useState(false);
 
+  // Luồng chụp nhãn dinh dưỡng (M5)
+  const [cameraVisible, setCameraVisible] = useState(false);
+  const [parsingLabel, setParsingLabel] = useState(false);
+  const [pendingLabelParse, setPendingLabelParse] = useState<ParseResponse | null>(null);
+  const [pendingImageUri, setPendingImageUri] = useState<string | null>(null);
+  const [savingLabel, setSavingLabel] = useState(false);
+
   const pendingAudioUriRef = useRef<string | null>(null);
+  const pendingImageUriRef = useRef<string | null>(null);
   const activeParseRunIdRef = useRef(0);
+  const activeLabelRunIdRef = useRef(0);
   const hasLoadedOnceRef = useRef(false);
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -93,11 +109,20 @@ export function HomeScreen({
     }
   }, []);
 
+  const cleanupPendingImage = useCallback(() => {
+    if (pendingImageUriRef.current) {
+      deleteTempImageFile(pendingImageUriRef.current);
+      pendingImageUriRef.current = null;
+    }
+    setPendingImageUri(null);
+  }, []);
+
   useEffect(() => {
     return () => {
       cleanupPendingAudio();
+      cleanupPendingImage();
     };
-  }, [cleanupPendingAudio]);
+  }, [cleanupPendingAudio, cleanupPendingImage]);
 
   useEffect(() => {
     if (!statusToast) return;
@@ -289,6 +314,72 @@ export function HomeScreen({
     setStatusToast(`Đã lưu món riêng · ${food.name_vi}`);
   };
 
+  const handleImageCaptured = async (capture: CameraCaptureResult) => {
+    setCameraVisible(false);
+    cleanupPendingImage();
+    pendingImageUriRef.current = capture.uri;
+    setPendingImageUri(capture.uri);
+
+    const runId = ++activeLabelRunIdRef.current;
+    setErrorMsg(null);
+    setPendingLabelParse(null);
+    setParsingLabel(true);
+
+    try {
+      const result = await parseImageLabel(
+        capture.base64,
+        capture.mime,
+        profile?.tz ?? DEFAULT_TZ,
+      );
+      if (activeLabelRunIdRef.current !== runId) {
+        cleanupPendingImage();
+        return;
+      }
+      if (!result.label) {
+        cleanupPendingImage();
+        setErrorMsg('Không đọc được bảng dinh dưỡng trong ảnh. Hãy chụp gần và rõ hơn.');
+        return;
+      }
+      setPendingLabelParse(result);
+    } catch (err) {
+      cleanupPendingImage();
+      if (activeLabelRunIdRef.current === runId) {
+        setErrorMsg(
+          err instanceof Error ? err.message : 'Không đọc được nhãn dinh dưỡng.',
+        );
+      }
+    } finally {
+      if (activeLabelRunIdRef.current === runId) {
+        setParsingLabel(false);
+      }
+    }
+  };
+
+  const handleCancelLabelConfirm = () => {
+    if (savingLabel) return;
+    activeLabelRunIdRef.current += 1;
+    setParsingLabel(false);
+    setPendingLabelParse(null);
+    cleanupPendingImage();
+  };
+
+  const handleSaveConfirmedLabel = async (food: CommitCustomFoodInput) => {
+    setSavingLabel(true);
+    setErrorMsg(null);
+    try {
+      await commitCustomFoodRpc({ food });
+      setPendingLabelParse(null);
+      cleanupPendingImage();
+      const freshQuick = await refreshQuickRepeatItems(userId);
+      setQuickItems(freshQuick);
+      setStatusToast(`Đã lưu món riêng · ${food.name_vi}`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Lỗi lưu món riêng.');
+    } finally {
+      setSavingLabel(false);
+    }
+  };
+
   const handleQuickLog = async (item: QuickRepeatItem) => {
     setErrorMsg(null);
     setQuickBusyKey(item.key);
@@ -383,11 +474,30 @@ export function HomeScreen({
 
       {/* Thanh nhập liệu đa phương thức neo đáy ngay vùng ngón cái */}
       <CaptureBar
-        loading={parsing}
+        loading={parsing || parsingLabel}
         onSubmitText={handleSubmitText}
         onVoiceCaptured={(cap) => void handleVoiceCaptured(cap)}
         onVoiceShortTap={() => setStatusToast('Đoạn ghi âm quá ngắn')}
         onVoiceError={(msg) => setErrorMsg(msg)}
+        onOpenCamera={() => setCameraVisible(true)}
+      />
+
+      {/* Modal chụp ảnh nhãn dinh dưỡng (M5) */}
+      <CameraCaptureModal
+        visible={cameraVisible}
+        onClose={() => setCameraVisible(false)}
+        onCaptured={(cap) => void handleImageCaptured(cap)}
+      />
+
+      {/* Thẻ xác nhận nhãn dinh dưỡng -> Món riêng */}
+      <LabelConfirmCard
+        visible={parsingLabel || pendingLabelParse !== null}
+        loading={parsingLabel}
+        parseResult={pendingLabelParse}
+        imageUri={pendingImageUri}
+        saving={savingLabel}
+        onCancel={handleCancelLabelConfirm}
+        onSave={(food) => void handleSaveConfirmedLabel(food)}
       />
 
       {/* Thẻ xác nhận dạng Bottom Sheet (hỗ trợ Bữa ăn, Nấu Nồi, Ăn từ Nồi, Phân rã món ghép) */}
