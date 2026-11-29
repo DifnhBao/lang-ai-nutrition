@@ -1,11 +1,20 @@
 import {
+  LlmDecomposeDraftSchema,
   LlmRawDraftSchema,
+  type LlmDecomposeDraft,
   type LlmRawDraft,
   type ParseRequest,
 } from '../contracts/schemas/parse.ts';
-import { buildParseSystemPrompt, buildParseUserText } from './prompts.ts';
+import {
+  buildDecomposeSystemPrompt,
+  buildDecomposeUserText,
+  buildParseSystemPrompt,
+  buildParseUserText,
+} from './prompts.ts';
 import {
   l2Normalize,
+  type DecomposeDishInput,
+  type LlmDecomposeResult,
   type LlmEmbedResult,
   type LlmParseResult,
   type LlmProvider,
@@ -14,6 +23,8 @@ import {
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 const ESCALATION_CONFIDENCE_THRESHOLD = 0.65;
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 /**
  * Gemini REST API responseSchema (OpenAPI 3.0 subset) khớp với LlmRawDraftSchema.
@@ -32,6 +43,7 @@ const GEMINI_PARSE_RESPONSE_SCHEMA = {
       enum: ['kho', 'xao', 'chien', 'luoc', 'canh', 'nuong', 'other'],
     },
     pot_name: { type: 'STRING' },
+    planned_servings: { type: 'NUMBER' },
     store_detected: {
       type: 'STRING',
       enum: ['bhx', 'maxidi', 'other'],
@@ -81,6 +93,52 @@ const GEMINI_PARSE_RESPONSE_SCHEMA = {
   },
 };
 
+/**
+ * Gemini REST API responseSchema cho dự phòng tầng 2 (phân rã món Việt ghép).
+ */
+const GEMINI_DECOMPOSE_RESPONSE_SCHEMA = {
+  type: 'OBJECT',
+  required: ['dishes'],
+  properties: {
+    dishes: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        required: ['dish_name', 'ingredients'],
+        properties: {
+          dish_name: { type: 'STRING' },
+          ingredients: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              required: ['raw_name', 'grams', 'state', 'confidence', 'estimated_per_100g'],
+              properties: {
+                raw_name: { type: 'STRING' },
+                grams: { type: 'NUMBER' },
+                state: {
+                  type: 'STRING',
+                  enum: ['raw', 'cooked', 'na'],
+                },
+                confidence: { type: 'NUMBER' },
+                estimated_per_100g: {
+                  type: 'OBJECT',
+                  required: ['kcal', 'protein_g', 'carb_g', 'fat_g'],
+                  properties: {
+                    kcal: { type: 'NUMBER' },
+                    protein_g: { type: 'NUMBER' },
+                    carb_g: { type: 'NUMBER' },
+                    fat_g: { type: 'NUMBER' },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+};
+
 export interface GeminiConfig {
   apiKey: string;
   modelDefault: string;
@@ -123,6 +181,10 @@ function calcAvgConfidence(draft: LlmRawDraft): number {
   return sum / draft.items.length;
 }
 
+function isUuidString(value: unknown): value is string {
+  return typeof value === 'string' && UUID_RE.test(value.trim());
+}
+
 function sanitizeDraftRaw(raw: unknown): unknown {
   if (!raw || typeof raw !== 'object') return raw;
   const obj = { ...(raw as Record<string, unknown>) };
@@ -134,6 +196,27 @@ function sanitizeDraftRaw(raw: unknown): unknown {
     }
   }
 
+  if (typeof obj.planned_servings === 'number' && obj.planned_servings <= 0) {
+    delete obj.planned_servings;
+  }
+
+  if (obj.pot_ref && typeof obj.pot_ref === 'object') {
+    const potRef = { ...(obj.pot_ref as Record<string, unknown>) };
+    if (!isUuidString(potRef.pot_id) || typeof potRef.pot_name !== 'string' || !potRef.pot_name.trim()) {
+      delete obj.pot_ref;
+    } else {
+      potRef.pot_id = potRef.pot_id.trim();
+      potRef.pot_name = potRef.pot_name.trim();
+      if (typeof potRef.fraction === 'number' && potRef.fraction <= 0) {
+        delete potRef.fraction;
+      }
+      if (typeof potRef.cooked_grams === 'number' && potRef.cooked_grams <= 0) {
+        delete potRef.cooked_grams;
+      }
+      obj.pot_ref = potRef;
+    }
+  }
+
   if (Array.isArray(obj.items)) {
     obj.items = obj.items.map((entry) => {
       if (!entry || typeof entry !== 'object') return entry;
@@ -141,14 +224,22 @@ function sanitizeDraftRaw(raw: unknown): unknown {
       if (typeof item.unit === 'string' && !item.unit.trim()) {
         delete item.unit;
       }
-      if (typeof item.pot_id === 'string' && !item.pot_id.trim()) {
-        delete item.pot_id;
+      if (typeof item.pot_id === 'string') {
+        const trimmed = item.pot_id.trim();
+        if (!trimmed || !UUID_RE.test(trimmed)) {
+          delete item.pot_id;
+        } else {
+          item.pot_id = trimmed;
+        }
       }
       if (typeof item.qty === 'number' && item.qty <= 0) {
         delete item.qty;
       }
       if (typeof item.portion_fraction === 'number' && item.portion_fraction <= 0) {
         delete item.portion_fraction;
+      }
+      if (typeof item.grams === 'number' && item.grams < 0) {
+        item.grams = 0;
       }
       return item;
     });
@@ -395,6 +486,93 @@ export class GeminiProvider implements LlmProvider {
         firstNetworkError?.message ??
         'Gemini parse failed',
     );
+  }
+
+  async decompose(
+    dishes: DecomposeDishInput[],
+    _ctx: PromptContext,
+  ): Promise<LlmDecomposeResult> {
+    if (dishes.length === 0) {
+      return {
+        draft: { dishes: [] },
+        model: this.cfg.modelDefault,
+        latencyMs: 0,
+      };
+    }
+
+    const t0 = performance.now();
+    const model = this.cfg.modelDefault;
+    const url = `${GEMINI_API_BASE}/models/${encodeURIComponent(model)}:generateContent`;
+
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'x-goog-api-key': this.cfg.apiKey,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        systemInstruction: {
+          parts: [{ text: buildDecomposeSystemPrompt() }],
+        },
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: buildDecomposeUserText(dishes) }],
+          },
+        ],
+        generationConfig: {
+          temperature: 0.1,
+          responseMimeType: 'application/json',
+          responseSchema: GEMINI_DECOMPOSE_RESPONSE_SCHEMA,
+        },
+      }),
+    });
+
+    const latencyMs = Math.round(performance.now() - t0);
+
+    if (!resp.ok) {
+      const errText = await resp.text();
+      throw new Error(
+        `Gemini decompose (${model}) failed with HTTP ${resp.status}: ${errText.slice(0, 400)}`,
+      );
+    }
+
+    const data = (await resp.json()) as GeminiGenerateResponse;
+    const promptTokens = data.usageMetadata?.promptTokenCount;
+    const outputTokens = data.usageMetadata?.candidatesTokenCount;
+    const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+
+    if (!rawText) {
+      throw new Error(`Gemini decompose (${model}) returned empty candidate text`);
+    }
+
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(rawText);
+    } catch (e) {
+      throw new Error(
+        `Invalid JSON from Gemini decompose (${model}): ${
+          e instanceof Error ? e.message : String(e)
+        }`,
+      );
+    }
+
+    const validated = LlmDecomposeDraftSchema.safeParse(parsedJson);
+    if (!validated.success) {
+      throw new Error(
+        `Decompose Zod validation failed (${model}): ${validated.error.issues
+          .map((i) => `${i.path.join('.')}: ${i.message}`)
+          .join('; ')}`,
+      );
+    }
+
+    return {
+      draft: validated.data as LlmDecomposeDraft,
+      model,
+      promptTokens,
+      outputTokens,
+      latencyMs,
+    };
   }
 
   async embed(texts: string[]): Promise<LlmEmbedResult> {

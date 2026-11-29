@@ -43,6 +43,7 @@ export type CommitMealPayload = z.infer<typeof CommitMealPayloadSchema>;
 export const CommitPotIngredientInputSchema = z.object({
   food_id: z.string().uuid().nullable().optional(),
   display_name: z.string().min(1),
+  raw_name: z.string().min(1).nullable().optional(),
   raw_grams: z.number().positive(),
   edible_grams: z.number().positive(),
   kcal: z.number().nonnegative(),
@@ -50,6 +51,7 @@ export const CommitPotIngredientInputSchema = z.object({
   carb_g: z.number().nonnegative(),
   fat_g: z.number().nonnegative(),
   is_oil_suggestion: z.boolean().default(false),
+  oil_edited: z.boolean().optional(),
   source: FoodSourceSchema,
   confidence: z.number().min(0).max(1).default(1),
 });
@@ -64,6 +66,20 @@ export const CommitPotPayloadSchema = z.object({
   p_ingredients: z.array(CommitPotIngredientInputSchema).min(1),
 });
 export type CommitPotPayload = z.infer<typeof CommitPotPayloadSchema>;
+
+export const CommitPotResultSchema = z.object({
+  pot_id: z.string().uuid(),
+  deduplicated: z.boolean(),
+  total_raw_grams: z.number().nonnegative(),
+  total_kcal: z.number().nonnegative(),
+  total_protein_g: z.number().nonnegative(),
+  total_carb_g: z.number().nonnegative(),
+  total_fat_g: z.number().nonnegative(),
+  ingredient_count: z.number().int().nonnegative().optional(),
+  default_oil_updated: z.boolean().optional(),
+  new_default_oil_g: z.number().nonnegative().nullable().optional(),
+});
+export type CommitPotResult = z.infer<typeof CommitPotResultSchema>;
 
 // Mỗi dòng nguyên liệu trong hóa đơn mang một client_id (UUID) riêng
 // để không bị đụng unique (user_id, client_id) trên bảng pantry_items.

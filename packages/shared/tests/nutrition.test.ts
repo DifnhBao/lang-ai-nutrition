@@ -4,6 +4,8 @@ import {
   calcMifflinStJeorTargets,
   calcNutritionForGrams,
   calcPotPortionNutrition,
+  calcPotRemainingFraction,
+  calcPotTotals,
   normalizeLabelToPer100g,
   suggestOilGrams,
   sumNutrition,
@@ -72,24 +74,86 @@ describe('calcNutritionForGrams', () => {
   });
 });
 
-describe('calcPotPortionNutrition', () => {
+describe('calcPotTotals & calcPotPortionNutrition', () => {
   const pot = { kcal: 1800, protein_g: 120, carb_g: 30, fat_g: 120 };
+
+  it('computes total raw grams, edible grams, and macros for a pot of thit kho trung', () => {
+    // 1000g ba chỉ sống + 6 quả trứng vịt sống (420g, edible 0.88 = 369.6g) + 15g dầu ăn
+    const pork = calcNutritionForGrams(
+      {
+        state: 'raw',
+        kcal_per_100g: 260,
+        protein_per_100g: 16.5,
+        carb_per_100g: 0,
+        fat_per_100g: 21.5,
+        edible_ratio: 1,
+      },
+      1000,
+    );
+    const duckEggs = calcNutritionForGrams(
+      {
+        state: 'raw',
+        kcal_per_100g: 185,
+        protein_per_100g: 12.8,
+        carb_per_100g: 1.4,
+        fat_per_100g: 13.8,
+        edible_ratio: 0.88,
+      },
+      420,
+    );
+    const oil = calcNutritionForGrams(
+      {
+        state: 'na',
+        kcal_per_100g: 900,
+        protein_per_100g: 0,
+        carb_per_100g: 0,
+        fat_per_100g: 100,
+        edible_ratio: 1,
+      },
+      15,
+    );
+
+    const totals = calcPotTotals([
+      { raw_grams: 1000, ...pork },
+      { raw_grams: 420, ...duckEggs },
+      { raw_grams: 15, ...oil },
+    ]);
+
+    assert.equal(totals.total_raw_grams, 1435);
+    assert.equal(totals.total_edible_grams, 1384.6);
+    assert.equal(totals.kcal, 3418.8);
+    assert.equal(totals.protein_g, 212.3);
+    assert.equal(totals.carb_g, 5.2);
+    assert.equal(totals.fat_g, 281);
+  });
 
   it('calculates by direct fraction (1/3)', () => {
     const res = calcPotPortionNutrition(pot, { fraction: 1 / 3 });
     assert.equal(res.fraction, 0.3333);
     assert.equal(res.kcal, 600);
     assert.equal(res.protein_g, 40);
+    assert.equal(res.carb_g, 10);
+    assert.equal(res.fat_g, 40);
   });
 
-  it('calculates by cooked_grams / total_cooked_grams', () => {
-    const res = calcPotPortionNutrition(pot, {
+  it('calculates by cooked_grams / total_cooked_grams (250/900 and 250/1000)', () => {
+    const res1000 = calcPotPortionNutrition(pot, {
       cooked_grams: 250,
       total_cooked_grams: 1000,
     });
-    assert.equal(res.fraction, 0.25);
-    assert.equal(res.kcal, 450);
-    assert.equal(res.protein_g, 30);
+    assert.equal(res1000.fraction, 0.25);
+    assert.equal(res1000.kcal, 450);
+    assert.equal(res1000.protein_g, 30);
+
+    const res900 = calcPotPortionNutrition(pot, {
+      cooked_grams: 250,
+      total_cooked_grams: 900,
+    });
+    assert.equal(res900.fraction, 0.2778);
+    assert.equal(res900.kcal, 500);
+    assert.equal(res900.protein_g, 33.3);
+    assert.equal(res900.carb_g, 8.3);
+    assert.equal(res900.fat_g, 33.3);
   });
 
   it('calculates by servings / planned_servings', () => {
@@ -99,6 +163,24 @@ describe('calcPotPortionNutrition', () => {
     });
     assert.equal(res.fraction, 0.25);
     assert.equal(res.kcal, 450);
+  });
+
+  it('throws on invalid or missing portion inputs', () => {
+    assert.throws(() => calcPotPortionNutrition(pot, {}), /Cannot compute pot portion fraction/);
+    assert.throws(
+      () => calcPotPortionNutrition(pot, { cooked_grams: 250, total_cooked_grams: null }),
+      /Cannot compute pot portion fraction/,
+    );
+    assert.throws(
+      () => calcPotPortionNutrition(pot, { fraction: 0 }),
+      /Cannot compute pot portion fraction/,
+    );
+  });
+
+  it('computes remaining pot fraction clamped to [0, 1]', () => {
+    assert.equal(calcPotRemainingFraction(0), 1);
+    assert.equal(calcPotRemainingFraction(0.3333), 0.6667);
+    assert.equal(calcPotRemainingFraction(1.25), 0);
   });
 });
 
@@ -173,9 +255,16 @@ describe('calcMifflinStJeorTargets & helpers', () => {
     });
   });
 
-  it('suggests oil grams based on cooking method', () => {
+  it('suggests oil grams based on cooking method and user default', () => {
     assert.equal(suggestOilGrams('luoc', 10), 0);
+    assert.equal(suggestOilGrams('canh', 10), 0);
     assert.equal(suggestOilGrams('kho', 12), 12);
+    assert.equal(suggestOilGrams('xao', 15), 15);
     assert.equal(suggestOilGrams('chien', 10), 15);
+    assert.equal(suggestOilGrams('chien', 20), 20);
+    assert.equal(suggestOilGrams('nuong', 10), 5);
+    assert.equal(suggestOilGrams('other', 3), 3);
+    assert.equal(suggestOilGrams(null, 10), 5);
+    assert.equal(suggestOilGrams('kho', 0), 0);
   });
 });

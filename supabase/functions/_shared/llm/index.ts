@@ -38,6 +38,8 @@ export function createLlmProvider(): LlmProvider {
 
 export type {
   ActivePotContext,
+  DecomposeDishInput,
+  LlmDecomposeResult,
   LlmEmbedResult,
   LlmParseResult,
   LlmProvider,

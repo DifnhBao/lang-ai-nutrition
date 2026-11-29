@@ -41,6 +41,10 @@ export function round2(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
+export function round4(value: number): number {
+  return Math.round(value * 10000) / 10000;
+}
+
 /**
  * Tính dinh dưỡng tất định từ thông số /100g phần ăn được trong DB.
  * - edible_ratio: tỷ lệ phần ăn được (0 < r <= 1), áp dụng khi khối lượng đầu vào còn vỏ/xương.
@@ -102,6 +106,55 @@ export function calcNutritionForGrams(
   };
 }
 
+export interface PotIngredientSummary extends NutritionMacros {
+  raw_grams: number;
+  edible_grams?: number;
+}
+
+export interface PotTotalsResult extends NutritionMacros {
+  total_raw_grams: number;
+  total_edible_grams: number;
+}
+
+/**
+ * Tính tổng khối lượng sống, phần ăn được và tổng kcal/macro của cả Nồi từ danh sách nguyên liệu.
+ */
+export function calcPotTotals(
+  ingredients: ReadonlyArray<PotIngredientSummary>,
+): PotTotalsResult {
+  let totalRaw = 0;
+  let totalEdible = 0;
+  let kcal = 0;
+  let protein_g = 0;
+  let carb_g = 0;
+  let fat_g = 0;
+
+  for (const ing of ingredients) {
+    if (!Number.isFinite(ing.raw_grams) || ing.raw_grams < 0) {
+      throw new Error(`raw_grams must be a non-negative finite number, got ${ing.raw_grams}`);
+    }
+    const edible = ing.edible_grams ?? ing.raw_grams;
+    if (!Number.isFinite(edible) || edible < 0) {
+      throw new Error(`edible_grams must be a non-negative finite number, got ${edible}`);
+    }
+    totalRaw += ing.raw_grams;
+    totalEdible += edible;
+    kcal += ing.kcal;
+    protein_g += ing.protein_g;
+    carb_g += ing.carb_g;
+    fat_g += ing.fat_g;
+  }
+
+  return {
+    total_raw_grams: round2(totalRaw),
+    total_edible_grams: round2(totalEdible),
+    kcal: round1(kcal),
+    protein_g: round1(protein_g),
+    carb_g: round1(carb_g),
+    fat_g: round1(fat_g),
+  };
+}
+
 export interface PotPortionInput {
   fraction?: number;
   servings?: number;
@@ -112,6 +165,16 @@ export interface PotPortionInput {
 
 export interface PotPortionNutrition extends NutritionMacros {
   fraction: number;
+}
+
+/**
+ * Tính phần tỷ lệ còn lại của Nồi (clamped về [0, 1]).
+ */
+export function calcPotRemainingFraction(consumedFraction: number): number {
+  if (!Number.isFinite(consumedFraction) || consumedFraction < 0) {
+    return 1;
+  }
+  return Math.max(0, round4(1 - consumedFraction));
 }
 
 /**
@@ -146,7 +209,7 @@ export function calcPotPortionNutrition(
   }
 
   return {
-    fraction: Math.round(fraction * 10000) / 10000,
+    fraction: round4(fraction),
     kcal: round1(potTotals.kcal * fraction),
     protein_g: round1(potTotals.protein_g * fraction),
     carb_g: round1(potTotals.carb_g * fraction),

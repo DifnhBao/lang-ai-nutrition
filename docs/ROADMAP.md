@@ -6,7 +6,7 @@
 ## Quy ước chung cho mọi mốc
 - **Định nghĩa “xong” một mốc:** `npx tsc --noEmit` pass (app + functions), `npm run sync:check` pass, có unit test cho logic thuần (và mẫu eval mới khi đổi prompt/luồng), và **chạy kiểm thử thật trên S23 FE** theo checklist của mốc đó.
 - **Chiến lược dữ liệu cuốn chiếu:** M1 khởi tạo gọn **50–80 thực phẩm** bạn ăn thật; M2 khởi tạo **~30–40 mẫu eval** cốt lõi; bồi đắp dần qua các mốc M3–M7 hướng tới 200–300 món và ~140 mẫu eval.
-- **Mốc hiện tại:** `M3 — Giọng nói đa phương thức 1 lần gọi` (đã hoàn thành M1 & M2 trên S23 FE ngày 28/11/2026).
+- **Mốc hiện tại:** `M4 — Nồi (Mẻ nấu) & Phân rã món ghép` (đã hoàn thành M1, M2 & M3 trên S23 FE).
 
 ```mermaid
 flowchart LR

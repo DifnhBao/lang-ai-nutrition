@@ -1,4 +1,5 @@
 import type {
+  LlmDecomposeDraft,
   LlmRawDraft,
   ParseHint,
   ParseRequest,
@@ -9,6 +10,7 @@ export interface ActivePotContext {
   name: string;
   total_cooked_grams?: number | null;
   planned_servings?: number | null;
+  consumed_fraction?: number;
 }
 
 export interface PromptContext {
@@ -21,10 +23,25 @@ export interface PromptContext {
   activePots: ActivePotContext[];
 }
 
+export interface DecomposeDishInput {
+  dish_name: string;
+  qty?: number;
+  unit?: string;
+  grams: number;
+}
+
 export interface LlmParseResult {
   draft: LlmRawDraft;
   model: string;
   escalated: boolean;
+  promptTokens?: number;
+  outputTokens?: number;
+  latencyMs: number;
+}
+
+export interface LlmDecomposeResult {
+  draft: LlmDecomposeDraft;
+  model: string;
   promptTokens?: number;
   outputTokens?: number;
   latencyMs: number;
@@ -38,6 +55,7 @@ export interface LlmEmbedResult {
 export interface LlmProvider {
   readonly name: string;
   parse(input: ParseRequest['input'], ctx: PromptContext): Promise<LlmParseResult>;
+  decompose(dishes: DecomposeDishInput[], ctx: PromptContext): Promise<LlmDecomposeResult>;
   embed(texts: string[]): Promise<LlmEmbedResult>;
 }
 

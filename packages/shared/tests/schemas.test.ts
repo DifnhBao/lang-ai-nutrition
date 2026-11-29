@@ -1,8 +1,11 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  CommitMealPayloadSchema,
   CommitPantryPayloadSchema,
+  CommitPotPayloadSchema,
   FoodCandidateSchema,
+  LlmDecomposeDraftSchema,
   MatchResponseSchema,
   ParseRequestSchema,
   ParseResponseSchema,
@@ -127,5 +130,126 @@ describe('shared zod schemas', () => {
       meta: { embed_ms: 120, match_ms: 42, total_ms: 165 },
     });
     assert.equal(matchResp.success, true);
+  });
+
+  it('validates M4 pot ParseResponse, decomposed items, CommitPotPayload, and CommitMealPayload with pot_id', () => {
+    const potParseResp = ParseResponseSchema.safeParse({
+      request_id: '11111111-1111-4111-8111-111111111111',
+      transcript: 'trưa nay ăn 1/3 nồi thịt kho với 2 bát cơm',
+      intent: 'eat_from_pot',
+      pot_ref: {
+        pot_id: '22222222-2222-4222-8222-222222222222',
+        pot_name: 'Thịt ba chỉ kho trứng',
+        fraction: 0.3333,
+      },
+      items: [
+        {
+          raw_name: 'Thịt ba chỉ kho trứng',
+          grams: 0,
+          portion_fraction: 0.3333,
+          state: 'cooked',
+          confidence: 0.95,
+          match: {
+            pot_id: '22222222-2222-4222-8222-222222222222',
+            candidates: [],
+          },
+          nutrition: { kcal: 1139.6, protein_g: 70.8, carb_g: 1.7, fat_g: 93.7 },
+          flags: [],
+        },
+        {
+          raw_name: 'bún bò',
+          grams: 200,
+          state: 'cooked',
+          confidence: 0.85,
+          decomposed_from: '1 tô bún bò',
+          match: {
+            food_id: '33333333-3333-4333-8333-333333333333',
+            candidates: [],
+          },
+          nutrition: { kcal: 220, protein_g: 3.4, carb_g: 51.4, fat_g: 0.2 },
+          flags: ['decomposed'],
+        },
+      ],
+      meta: {
+        model: 'gemini-flash-lite',
+        escalated: false,
+        latency_ms: { llm: 450, embed: 90, match: 40, total: 580 },
+      },
+    });
+    assert.equal(potParseResp.success, true);
+
+    const commitPot = CommitPotPayloadSchema.safeParse({
+      p_client_id: '44444444-4444-4444-8444-444444444444',
+      p_name: 'Thịt ba chỉ kho trứng',
+      p_cooking_method: 'kho',
+      p_total_cooked_grams: null,
+      p_planned_servings: 3,
+      p_ingredients: [
+        {
+          food_id: '55555555-5555-4555-8555-555555555555',
+          display_name: 'Thịt ba chỉ',
+          raw_grams: 1000,
+          edible_grams: 1000,
+          kcal: 2600,
+          protein_g: 165,
+          carb_g: 0,
+          fat_g: 215,
+          is_oil_suggestion: false,
+          source: 'vn_fct',
+          confidence: 1,
+        },
+        {
+          food_id: '66666666-6666-4666-8666-666666666666',
+          display_name: 'Dầu ăn thực vật',
+          raw_grams: 15,
+          edible_grams: 15,
+          kcal: 135,
+          protein_g: 0,
+          carb_g: 0,
+          fat_g: 15,
+          is_oil_suggestion: true,
+          oil_edited: true,
+          source: 'vn_fct',
+          confidence: 1,
+        },
+      ],
+    });
+    assert.equal(commitPot.success, true);
+
+    const commitMealPot = CommitMealPayloadSchema.safeParse({
+      p_client_id: '77777777-7777-4777-8777-777777777777',
+      p_eaten_at: '2026-11-29T12:00:00+07:00',
+      p_input_kind: 'pot',
+      p_items: [
+        {
+          pot_id: '22222222-2222-4222-8222-222222222222',
+          display_name: 'Thịt ba chỉ kho trứng',
+          state: 'cooked',
+          grams: null,
+          portion_fraction: 0.3333,
+          kcal: 1139.6,
+          protein_g: 70.8,
+          carb_g: 1.7,
+          fat_g: 93.7,
+          source: 'user',
+          confidence: 0.95,
+          flags: [],
+        },
+      ],
+    });
+    assert.equal(commitMealPot.success, true);
+
+    const decomposeDraft = LlmDecomposeDraftSchema.safeParse({
+      dishes: [
+        {
+          dish_name: 'bún bò',
+          ingredients: [
+            { raw_name: 'bún tươi', grams: 200, state: 'cooked', confidence: 0.9 },
+            { raw_name: 'thịt bò chín', grams: 80, state: 'cooked', confidence: 0.85 },
+          ],
+        },
+      ],
+    });
+    assert.equal(decomposeDraft.success, true);
   });
 });

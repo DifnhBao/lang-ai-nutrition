@@ -264,26 +264,62 @@ def run_parse_suite(
             input_payload = {"kind": "text", "text": text_val}
             input_label = text_val
 
-        resp = client.post(
-            f"{supabase_url.rstrip('/')}/functions/v1/parse",
-            headers={
-                "apikey": anon_key,
-                "Authorization": f"Bearer {jwt}",
-                "Content-Type": "application/json",
-                "Idempotency-Key": str(uuid.uuid4()),
-            },
-            json={
-                "input": input_payload,
-                "hint": row.get("hint", "auto"),
-                "client_time": now_iso,
-                "tz": "Asia/Ho_Chi_Minh",
-            },
-        )
-        if resp.status_code >= 400:
-            raise RuntimeError(
-                f"/functions/v1/parse lỗi cho {sample_id} (HTTP {resp.status_code}): {resp.text}"
+        setup_pot = row.get("setup_pot")
+        temp_pot_id: str | None = None
+        if setup_pot:
+            pot_resp = client.post(
+                f"{supabase_url.rstrip('/')}/rest/v1/rpc/commit_pot",
+                headers={
+                    "apikey": anon_key,
+                    "Authorization": f"Bearer {jwt}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "p_client_id": str(uuid.uuid4()),
+                    "p_name": setup_pot["name"],
+                    "p_cooking_method": setup_pot.get("cooking_method", "kho"),
+                    "p_total_cooked_grams": setup_pot.get("total_cooked_grams"),
+                    "p_planned_servings": setup_pot.get("planned_servings"),
+                    "p_ingredients": setup_pot["ingredients"],
+                },
             )
-        payload = resp.json()
+            if pot_resp.status_code >= 400:
+                raise RuntimeError(
+                    f"setup_pot (commit_pot) lỗi cho {sample_id} (HTTP {pot_resp.status_code}): {pot_resp.text}"
+                )
+            temp_pot_id = str(pot_resp.json()["pot_id"])
+
+        try:
+            resp = client.post(
+                f"{supabase_url.rstrip('/')}/functions/v1/parse",
+                headers={
+                    "apikey": anon_key,
+                    "Authorization": f"Bearer {jwt}",
+                    "Content-Type": "application/json",
+                    "Idempotency-Key": str(uuid.uuid4()),
+                },
+                json={
+                    "input": input_payload,
+                    "hint": row.get("hint", "auto"),
+                    "client_time": now_iso,
+                    "tz": "Asia/Ho_Chi_Minh",
+                },
+            )
+            if resp.status_code >= 400:
+                raise RuntimeError(
+                    f"/functions/v1/parse lỗi cho {sample_id} (HTTP {resp.status_code}): {resp.text}"
+                )
+            payload = resp.json()
+        finally:
+            if temp_pot_id:
+                client.delete(
+                    f"{supabase_url.rstrip('/')}/rest/v1/pots",
+                    headers={
+                        "apikey": anon_key,
+                        "Authorization": f"Bearer {jwt}",
+                    },
+                    params={"id": f"eq.{temp_pot_id}"},
+                )
         meta = payload.get("meta") or {}
         lat = meta.get("latency_ms") or {}
         request_id = str(payload.get("request_id", ""))

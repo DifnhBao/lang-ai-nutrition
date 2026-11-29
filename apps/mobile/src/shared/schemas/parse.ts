@@ -1,6 +1,7 @@
 // GENERATED FROM packages/shared/src — DO NOT EDIT DIRECTLY. Run: npm run sync
 import { z } from 'zod';
 import {
+  CookingMethodSchema,
   FoodSourceSchema,
   FoodStateSchema,
   ItemFlagSchema,
@@ -99,8 +100,10 @@ export const ParsedItemSchema = z.object({
   qty: z.number().positive().optional(),
   unit: z.string().min(1).optional(),
   grams: z.number().nonnegative(),
+  portion_fraction: z.number().positive().optional(),
   state: FoodStateSchema,
   confidence: z.number().min(0).max(1),
+  decomposed_from: z.string().min(1).optional(),
   match: z.object({
     food_id: z.string().uuid().optional(),
     pot_id: z.string().uuid().optional(),
@@ -149,6 +152,9 @@ export const ParseResponseSchema = z.object({
   request_id: z.string().uuid(),
   transcript: z.string().optional(),
   intent: ParseIntentSchema,
+  cooking_method: CookingMethodSchema.optional(),
+  pot_name: z.string().min(1).optional(),
+  planned_servings: z.number().positive().optional(),
   items: z.array(ParsedItemSchema),
   label: LabelReadingSchema.optional(),
   pot_ref: PotRefSchema.optional(),
@@ -175,10 +181,9 @@ export type LlmDraftItem = z.infer<typeof LlmDraftItemSchema>;
 export const LlmRawDraftSchema = z.object({
   transcript: z.string().optional(),
   intent: ParseIntentSchema,
-  cooking_method: z
-    .enum(['kho', 'xao', 'chien', 'luoc', 'canh', 'nuong', 'other'])
-    .optional(),
-  pot_name: z.string().optional(),
+  cooking_method: CookingMethodSchema.optional(),
+  pot_name: z.string().min(1).optional(),
+  planned_servings: z.number().positive().optional(),
   store_detected: z.enum(['bhx', 'maxidi', 'other']).optional(),
   items: z.array(LlmDraftItemSchema).default([]),
   label: LabelReadingSchema.optional(),
@@ -186,6 +191,26 @@ export const LlmRawDraftSchema = z.object({
   question: z.string().min(1).optional(),
 });
 export type LlmRawDraft = z.infer<typeof LlmRawDraftSchema>;
+
+export const LlmDecomposedIngredientSchema = z.object({
+  raw_name: z.string().min(1),
+  grams: z.number().positive(),
+  state: FoodStateSchema,
+  confidence: z.number().min(0).max(1),
+  estimated_per_100g: NutritionMacrosSchema.optional(),
+});
+export type LlmDecomposedIngredient = z.infer<typeof LlmDecomposedIngredientSchema>;
+
+export const LlmDecomposedDishSchema = z.object({
+  dish_name: z.string().min(1),
+  ingredients: z.array(LlmDecomposedIngredientSchema).min(1),
+});
+export type LlmDecomposedDish = z.infer<typeof LlmDecomposedDishSchema>;
+
+export const LlmDecomposeDraftSchema = z.object({
+  dishes: z.array(LlmDecomposedDishSchema),
+});
+export type LlmDecomposeDraft = z.infer<typeof LlmDecomposeDraftSchema>;
 
 export const MatchRequestSchema = z.object({
   queries: z.array(z.string().min(1)).min(1).max(100),
