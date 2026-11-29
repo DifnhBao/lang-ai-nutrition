@@ -9,6 +9,7 @@ import {
   RADII,
   TABULAR_NUMS,
 } from '../theme/tokens';
+import { ExpandChevron } from './ExpandChevron';
 
 interface DaySummaryProps {
   profile: Profile | null;
@@ -232,9 +233,7 @@ export function DaySummary({
                       <Text style={[styles.mealKcal, TABULAR_NUMS]}>
                         {formatViNumber(meal.total_kcal)}
                       </Text>
-                      <Text style={styles.chevron}>
-                        {isExpanded ? '▴' : '▾'}
-                      </Text>
+                      <ExpandChevron expanded={isExpanded} />
                     </View>
                   </View>
 
@@ -250,11 +249,16 @@ export function DaySummary({
                         const isEst =
                           item.source === 'ai_estimate' ||
                           item.flags.includes('ai_estimate');
+                        const portionSuffix = item.grams
+                          ? ` · ${Math.round(item.grams)}g`
+                          : item.portion_fraction
+                            ? ` · ${Math.round(item.portion_fraction * 100)}% nồi`
+                            : '';
                         return (
                           <View key={item.id} style={styles.mealItemRow}>
                             <Text style={styles.mealItemName} numberOfLines={1}>
                               {item.display_name}
-                              {item.grams ? ` · ${Math.round(item.grams)}g` : ''}
+                              {portionSuffix}
                               {isEst ? ' ✦' : ''}
                             </Text>
                             <Text style={[styles.mealItemKcal, TABULAR_NUMS]}>
@@ -449,16 +453,12 @@ const styles = StyleSheet.create({
   mealRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 10,
   },
   mealKcal: {
     fontSize: 16,
     fontWeight: '800',
     color: COLORS.ink,
-  },
-  chevron: {
-    fontSize: 12,
-    color: COLORS.inkSubtle,
   },
   mealMacros: {
     fontSize: 12,

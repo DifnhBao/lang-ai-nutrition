@@ -7,6 +7,7 @@ import {
 } from '../shared/schemas/parse';
 import type {
   ActivityLevel,
+  CookingMethod,
   FoodSource,
   FoodState,
   GoalDirection,
@@ -15,12 +16,20 @@ import type {
   MealLog,
   MealLogItem,
   MealSlot,
+  Pot,
+  PotIngredient,
+  PotStatus,
   Profile,
   Sex,
 } from '../shared/schemas/domain';
 import type {
+  CommitCustomFoodInput,
+  CommitCustomFoodPayload,
   CommitMealItemInput,
   CommitMealPayload,
+  CommitPotIngredientInput,
+  CommitPotPayload,
+  CommitPotResult,
 } from '../shared/schemas/rpc';
 import { round1, sumNutrition } from '../shared/nutrition';
 
@@ -68,6 +77,18 @@ export interface CommitMealResult {
   total_fat_g: number;
   item_count?: number;
   missing_queued?: number;
+}
+
+export interface CommitCustomFoodResult {
+  food_id: string;
+  deduplicated: boolean;
+  name_vi: string;
+  state: FoodState;
+  source: FoodSource;
+}
+
+export interface PotWithIngredients extends Pot {
+  pot_ingredients: PotIngredient[];
 }
 
 export interface ProfileUpsertInput {
@@ -336,6 +357,214 @@ export async function commitMealRpc(params: {
 }
 
 /**
+ * Gọi RPC commit_pot (atomic, chống trùng bằng p_client_id, tự học profiles.default_oil_g).
+ */
+export async function commitPotRpc(params: {
+  name: string;
+  cookingMethod?: CookingMethod | null;
+  totalCookedGrams?: number | null;
+  plannedServings?: number | null;
+  ingredients: CommitPotIngredientInput[];
+  clientId?: string;
+}): Promise<CommitPotResult> {
+  const payload: CommitPotPayload = {
+    p_client_id: params.clientId ?? createClientUuid(),
+    p_name: params.name.trim(),
+    p_cooking_method: params.cookingMethod ?? null,
+    p_total_cooked_grams:
+      params.totalCookedGrams !== undefined && params.totalCookedGrams !== null
+        ? round1(params.totalCookedGrams)
+        : null,
+    p_planned_servings:
+      params.plannedServings !== undefined && params.plannedServings !== null
+        ? params.plannedServings
+        : null,
+    p_ingredients: params.ingredients,
+  };
+
+  const { data, error } = await supabase.rpc('commit_pot', payload);
+  if (error) {
+    throw new Error(`Lưu Nồi thất bại: ${error.message}`);
+  }
+  return data as CommitPotResult;
+}
+
+/**
+ * Gọi RPC commit_custom_food (atomic, chống trùng bằng p_client_id).
+ */
+export async function commitCustomFoodRpc(params: {
+  food: CommitCustomFoodInput;
+  clientId?: string;
+}): Promise<CommitCustomFoodResult> {
+  const payload: CommitCustomFoodPayload = {
+    p_client_id: params.clientId ?? createClientUuid(),
+    p_food: params.food,
+  };
+
+  const { data, error } = await supabase.rpc('commit_custom_food', payload);
+  if (error) {
+    throw new Error(`Lưu món riêng thất bại: ${error.message}`);
+  }
+  return data as CommitCustomFoodResult;
+}
+
+function mapPotRow(row: Record<string, unknown>): PotWithIngredients {
+  const rawIngredients = Array.isArray(row.pot_ingredients)
+    ? (row.pot_ingredients as Array<Record<string, unknown>>)
+    : [];
+
+  return {
+    id: String(row.id),
+    user_id: String(row.user_id),
+    name: String(row.name),
+    cooking_method: (row.cooking_method ?? null) as CookingMethod | null,
+    total_raw_grams: Number(row.total_raw_grams ?? 0),
+    total_cooked_grams:
+      row.total_cooked_grams !== null && row.total_cooked_grams !== undefined
+        ? Number(row.total_cooked_grams)
+        : null,
+    planned_servings:
+      row.planned_servings !== null && row.planned_servings !== undefined
+        ? Number(row.planned_servings)
+        : null,
+    consumed_fraction: Number(row.consumed_fraction ?? 0),
+    total_kcal: Number(row.total_kcal ?? 0),
+    total_protein_g: Number(row.total_protein_g ?? 0),
+    total_carb_g: Number(row.total_carb_g ?? 0),
+    total_fat_g: Number(row.total_fat_g ?? 0),
+    status: (row.status ?? 'active') as PotStatus,
+    cooked_at: String(row.cooked_at),
+    client_id: String(row.client_id),
+    created_at: row.created_at ? String(row.created_at) : undefined,
+    pot_ingredients: rawIngredients.map((ing) => ({
+      id: String(ing.id),
+      pot_id: String(ing.pot_id),
+      food_id: ing.food_id ? String(ing.food_id) : null,
+      display_name: String(ing.display_name),
+      raw_grams: Number(ing.raw_grams ?? 0),
+      edible_grams: Number(ing.edible_grams ?? 0),
+      kcal: Number(ing.kcal ?? 0),
+      protein_g: Number(ing.protein_g ?? 0),
+      carb_g: Number(ing.carb_g ?? 0),
+      fat_g: Number(ing.fat_g ?? 0),
+      is_oil_suggestion: Boolean(ing.is_oil_suggestion),
+      source: (ing.source ?? 'user') as FoodSource,
+      confidence: Number(ing.confidence ?? 1),
+    })),
+  };
+}
+
+const POT_SELECT_FIELDS = `
+  id, user_id, name, cooking_method, total_raw_grams, total_cooked_grams,
+  planned_servings, consumed_fraction, total_kcal, total_protein_g,
+  total_carb_g, total_fat_g, status, cooked_at, client_id, created_at,
+  pot_ingredients (
+    id, pot_id, food_id, display_name, raw_grams, edible_grams,
+    kcal, protein_g, carb_g, fat_g, is_oil_suggestion, source, confidence
+  )
+`;
+
+/**
+ * Lấy danh sách các Nồi đang active của người dùng.
+ */
+export async function fetchActivePots(userId: string): Promise<PotWithIngredients[]> {
+  const { data, error } = await supabase
+    .from('pots')
+    .select(POT_SELECT_FIELDS)
+    .eq('user_id', userId)
+    .eq('status', 'active')
+    .order('cooked_at', { ascending: false })
+    .limit(20);
+
+  if (error) {
+    throw new Error(`Không tải được danh sách Nồi: ${error.message}`);
+  }
+  return ((data ?? []) as Array<Record<string, unknown>>).map(mapPotRow);
+}
+
+/**
+ * Lấy cả Nồi đang ăn (active) và Nồi đã ăn hết gần đây (finished).
+ */
+export async function fetchUserPots(userId: string): Promise<{
+  active: PotWithIngredients[];
+  finished: PotWithIngredients[];
+}> {
+  const [activeRes, finishedRes] = await Promise.all([
+    supabase
+      .from('pots')
+      .select(POT_SELECT_FIELDS)
+      .eq('user_id', userId)
+      .eq('status', 'active')
+      .order('cooked_at', { ascending: false })
+      .limit(20),
+    supabase
+      .from('pots')
+      .select(POT_SELECT_FIELDS)
+      .eq('user_id', userId)
+      .eq('status', 'finished')
+      .order('cooked_at', { ascending: false })
+      .limit(10),
+  ]);
+
+  if (activeRes.error) {
+    throw new Error(`Không tải được Nồi đang ăn: ${activeRes.error.message}`);
+  }
+  if (finishedRes.error) {
+    throw new Error(`Không tải được lịch sử Nồi: ${finishedRes.error.message}`);
+  }
+
+  return {
+    active: ((activeRes.data ?? []) as Array<Record<string, unknown>>).map(mapPotRow),
+    finished: ((finishedRes.data ?? []) as Array<Record<string, unknown>>).map(mapPotRow),
+  };
+}
+
+/**
+ * Cập nhật khối lượng chín tổng (total_cooked_grams) cho một Nồi (RLS bảo vệ user_id).
+ */
+export async function updatePotCookedGrams(
+  potId: string,
+  totalCookedGrams: number | null,
+): Promise<PotWithIngredients> {
+  const value =
+    totalCookedGrams !== null && Number.isFinite(totalCookedGrams) && totalCookedGrams > 0
+      ? round1(totalCookedGrams)
+      : null;
+
+  const { data, error } = await supabase
+    .from('pots')
+    .update({ total_cooked_grams: value })
+    .eq('id', potId)
+    .select(POT_SELECT_FIELDS)
+    .single();
+
+  if (error) {
+    throw new Error(`Cập nhật gram chín thất bại: ${error.message}`);
+  }
+  return mapPotRow(data as Record<string, unknown>);
+}
+
+/**
+ * Đánh dấu Nồi đã ăn hết (hoặc mở lại thành active nếu cần).
+ */
+export async function markPotFinished(
+  potId: string,
+  status: PotStatus = 'finished',
+): Promise<PotWithIngredients> {
+  const { data, error } = await supabase
+    .from('pots')
+    .update({ status })
+    .eq('id', potId)
+    .select(POT_SELECT_FIELDS)
+    .single();
+
+  if (error) {
+    throw new Error(`Cập nhật trạng thái Nồi thất bại: ${error.message}`);
+  }
+  return mapPotRow(data as Record<string, unknown>);
+}
+
+/**
  * Lấy danh sách bữa ăn và tổng dinh dưỡng của ngày hôm nay (theo giờ Việt Nam).
  */
 export async function fetchTodayMeals(userId: string): Promise<TodaySummaryData> {
@@ -473,7 +702,7 @@ export async function refreshQuickRepeatItems(
         `
         eaten_at,
         meal_log_items (
-          food_id, display_name, state, grams, kcal, protein_g, carb_g, fat_g, source
+          food_id, pot_id, display_name, state, grams, kcal, protein_g, carb_g, fat_g, source
         )
       `,
       )
@@ -513,6 +742,7 @@ export async function refreshQuickRepeatItems(
   for (const meal of recentMealsRes.data ?? []) {
     const items = (meal.meal_log_items ?? []) as Array<Record<string, unknown>>;
     for (const it of items) {
+      if (it.pot_id) continue;
       const grams = Number(it.grams ?? 0);
       if (grams <= 0) continue;
       const foodId = it.food_id ? String(it.food_id) : null;

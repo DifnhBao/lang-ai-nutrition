@@ -9,16 +9,23 @@ import {
 } from 'react-native';
 import type { Profile } from '../shared/schemas/domain';
 import type { ParseResponse } from '../shared/schemas/parse';
-import type { CommitMealItemInput } from '../shared/schemas/rpc';
+import type {
+  CommitCustomFoodInput,
+  CommitMealItemInput,
+} from '../shared/schemas/rpc';
 import {
+  commitCustomFoodRpc,
   commitMealRpc,
+  commitPotRpc,
   DEFAULT_TZ,
+  fetchActivePots,
   fetchTodayMeals,
   getVietnamDateKey,
   parseAudioMeal,
   parseTextMeal,
   readCachedQuickRepeat,
   refreshQuickRepeatItems,
+  type PotWithIngredients,
   type QuickRepeatItem,
   type TodaySummaryData,
 } from '../lib/api';
@@ -26,7 +33,10 @@ import { deleteTempAudioFile, readAudioAsBase64 } from '../lib/audio';
 import { COLORS, formatVietnamShortDate, RADII } from '../theme/tokens';
 import { useKeyboardHeight } from '../lib/useKeyboardHeight';
 import { CaptureBar } from '../components/CaptureBar';
-import { ConfirmationCard } from '../components/ConfirmationCard';
+import {
+  ConfirmationCard,
+  type SavePotSubmitPayload,
+} from '../components/ConfirmationCard';
 import { DaySummary } from '../components/DaySummary';
 import { QuickRepeatList } from '../components/QuickRepeatList';
 
@@ -34,7 +44,10 @@ interface HomeScreenProps {
   userId: string;
   profile: Profile | null;
   profileLoaded: boolean;
+  refreshTick: number;
   onGoToProfile: () => void;
+  onPotCreated: (info: { potName: string; defaultOilUpdated: boolean }) => void;
+  onPotConsumed: () => void;
 }
 
 const EMPTY_SUMMARY: TodaySummaryData = {
@@ -47,9 +60,13 @@ export function HomeScreen({
   userId,
   profile,
   profileLoaded,
+  refreshTick,
   onGoToProfile,
+  onPotCreated,
+  onPotConsumed,
 }: HomeScreenProps) {
   const [summary, setSummary] = useState<TodaySummaryData>(EMPTY_SUMMARY);
+  const [activePots, setActivePots] = useState<PotWithIngredients[]>([]);
   const [loadingToday, setLoadingToday] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -63,6 +80,7 @@ export function HomeScreen({
 
   const pendingAudioUriRef = useRef<string | null>(null);
   const activeParseRunIdRef = useRef(0);
+  const hasLoadedOnceRef = useRef(false);
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusToast, setStatusToast] = useState<string | null>(null);
@@ -88,21 +106,24 @@ export function HomeScreen({
   }, [statusToast]);
 
   const loadData = useCallback(
-    async (isPullRefresh = false) => {
-      if (isPullRefresh) {
+    async (mode: 'initial' | 'pull' | 'silent' = 'initial') => {
+      if (mode === 'pull') {
         setRefreshing(true);
-      } else {
+      } else if (mode === 'initial' && !hasLoadedOnceRef.current) {
         setLoadingToday(true);
       }
       setErrorMsg(null);
 
       try {
-        const [todayData, freshQuick] = await Promise.all([
+        const [todayData, freshQuick, pots] = await Promise.all([
           fetchTodayMeals(userId),
           refreshQuickRepeatItems(userId),
+          fetchActivePots(userId),
         ]);
         setSummary(todayData);
         setQuickItems(freshQuick);
+        setActivePots(pots);
+        hasLoadedOnceRef.current = true;
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : 'Lỗi tải dữ liệu.');
       } finally {
@@ -115,16 +136,18 @@ export function HomeScreen({
 
   useEffect(() => {
     let active = true;
-    void readCachedQuickRepeat(userId).then((cached) => {
-      if (active && cached.length > 0) {
-        setQuickItems(cached);
-      }
-    });
-    void loadData(false);
+    if (!hasLoadedOnceRef.current) {
+      void readCachedQuickRepeat(userId).then((cached) => {
+        if (active && cached.length > 0) {
+          setQuickItems(cached);
+        }
+      });
+    }
+    void loadData(hasLoadedOnceRef.current ? 'silent' : 'initial');
     return () => {
       active = false;
     };
-  }, [userId, loadData]);
+  }, [userId, loadData, refreshTick]);
 
   const handleSubmitText = async (text: string): Promise<boolean> => {
     cleanupPendingAudio();
@@ -134,8 +157,12 @@ export function HomeScreen({
     setPendingParse(null);
     setParsing(true);
     try {
-      const result = await parseTextMeal(text, profile?.tz ?? DEFAULT_TZ);
+      const [result, pots] = await Promise.all([
+        parseTextMeal(text, profile?.tz ?? DEFAULT_TZ),
+        fetchActivePots(userId).catch(() => activePots),
+      ]);
       if (activeParseRunIdRef.current !== runId) return false;
+      setActivePots(pots);
       setPendingParse(result);
       return true;
     } catch (err) {
@@ -165,15 +192,19 @@ export function HomeScreen({
 
     try {
       const encoded = await readAudioAsBase64(capture.uri);
-      const result = await parseAudioMeal(
-        encoded.base64,
-        encoded.mime,
-        profile?.tz ?? DEFAULT_TZ,
-      );
+      const [result, pots] = await Promise.all([
+        parseAudioMeal(
+          encoded.base64,
+          encoded.mime,
+          profile?.tz ?? DEFAULT_TZ,
+        ),
+        fetchActivePots(userId).catch(() => activePots),
+      ]);
       if (activeParseRunIdRef.current !== runId) {
         cleanupPendingAudio();
         return;
       }
+      setActivePots(pots);
       setPendingParse(result);
     } catch (err) {
       cleanupPendingAudio();
@@ -205,6 +236,7 @@ export function HomeScreen({
     setSavingMeal(true);
     setErrorMsg(null);
     try {
+      const consumedPot = payload.items.some((it) => Boolean(it.pot_id));
       const res = await commitMealRpc({
         inputKind: pendingInputKind,
         transcript: payload.transcript,
@@ -214,12 +246,47 @@ export function HomeScreen({
       setPendingParse(null);
       cleanupPendingAudio();
       setStatusToast(`Đã lưu · +${Math.round(res.total_kcal)} kcal`);
-      await loadData(false);
+      if (consumedPot) {
+        onPotConsumed();
+      }
+      await loadData('silent');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Lỗi lưu bữa ăn.');
     } finally {
       setSavingMeal(false);
     }
+  };
+
+  const handleSaveConfirmedPot = async (payload: SavePotSubmitPayload) => {
+    setSavingMeal(true);
+    setErrorMsg(null);
+    try {
+      const res = await commitPotRpc({
+        name: payload.name,
+        cookingMethod: payload.cookingMethod,
+        plannedServings: payload.plannedServings,
+        ingredients: payload.ingredients,
+      });
+      setPendingParse(null);
+      cleanupPendingAudio();
+      const pots = await fetchActivePots(userId).catch(() => activePots);
+      setActivePots(pots);
+      onPotCreated({
+        potName: payload.name,
+        defaultOilUpdated: Boolean(res.default_oil_updated),
+      });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Lỗi lưu Nồi mới.');
+    } finally {
+      setSavingMeal(false);
+    }
+  };
+
+  const handleSaveCustomFood = async (food: CommitCustomFoodInput) => {
+    await commitCustomFoodRpc({ food });
+    const freshQuick = await refreshQuickRepeatItems(userId);
+    setQuickItems(freshQuick);
+    setStatusToast(`Đã lưu món riêng · ${food.name_vi}`);
   };
 
   const handleQuickLog = async (item: QuickRepeatItem) => {
@@ -274,7 +341,7 @@ export function HomeScreen({
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
-            onRefresh={() => void loadData(true)}
+            onRefresh={() => void loadData('pull')}
             colors={[COLORS.brand]}
           />
         }
@@ -323,15 +390,18 @@ export function HomeScreen({
         onVoiceError={(msg) => setErrorMsg(msg)}
       />
 
-      {/* Thẻ xác nhận dạng Bottom Sheet (có khung skeleton khi đang nghe & phân tích) */}
+      {/* Thẻ xác nhận dạng Bottom Sheet (hỗ trợ Bữa ăn, Nấu Nồi, Ăn từ Nồi, Phân rã món ghép) */}
       <ConfirmationCard
         visible={parsing || pendingParse !== null}
         loading={parsing}
         inputKind={pendingInputKind}
         parseResult={pendingParse}
+        activePots={activePots}
         saving={savingMeal}
         onCancel={handleCancelConfirmation}
         onSave={(payload) => void handleSaveConfirmedMeal(payload)}
+        onSavePot={(payload) => void handleSaveConfirmedPot(payload)}
+        onSaveCustomFood={handleSaveCustomFood}
       />
     </View>
   );

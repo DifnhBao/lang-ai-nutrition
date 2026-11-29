@@ -90,6 +90,19 @@ const OIL_NAME_PATTERN =
 
 const GRAM_UNIT_PATTERN = /^(g|gr|gram|gam|lang|kg|ki|can)$/;
 
+function inferCookingMethodFromText(text: string | undefined): CookingMethod | null {
+  if (!text) return null;
+  const norm = vnNorm(text);
+  if (!norm) return null;
+  if (/\b(kho|rim|om)\b/.test(norm)) return 'kho';
+  if (/\b(xao)\b/.test(norm)) return 'xao';
+  if (/\b(chien|ran)\b/.test(norm)) return 'chien';
+  if (/\b(luoc|hap)\b/.test(norm)) return 'luoc';
+  if (/\b(canh|ham|sup)\b/.test(norm)) return 'canh';
+  if (/\b(nuong)\b/.test(norm)) return 'nuong';
+  return null;
+}
+
 function getEnvFloat(name: string, fallback: number): number {
   const raw = Deno.env.get(name);
   if (!raw) return fallback;
@@ -1187,8 +1200,15 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
     // 10. Gợi ý dầu ăn (R1b) khi intent === 'cook' mà chưa có dầu/mỡ và kiểu nấu !== 'luoc'
     const finalIntent = resolvedPotRef ? 'eat_from_pot' : draft.intent;
+    const inferredMethod = inferCookingMethodFromText(
+      draft.transcript ?? reqData.input.text,
+    );
     const effectiveCookingMethod: CookingMethod | undefined =
-      finalIntent === 'cook' ? (draft.cooking_method ?? 'other') : undefined;
+      finalIntent === 'cook'
+        ? draft.cooking_method && draft.cooking_method !== 'other'
+          ? draft.cooking_method
+          : (inferredMethod ?? draft.cooking_method ?? 'other')
+        : undefined;
 
     if (
       finalIntent === 'cook' &&

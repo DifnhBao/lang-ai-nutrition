@@ -13,24 +13,42 @@ import {
   View,
 } from 'react-native';
 import { sumNutrition } from '../shared/nutrition';
+import type { CookingMethod } from '../shared/schemas/domain';
 import type { FoodCandidate, ParseResponse } from '../shared/schemas/parse';
-import type { CommitMealItemInput } from '../shared/schemas/rpc';
+import type {
+  CommitCustomFoodInput,
+  CommitMealItemInput,
+  CommitPotIngredientInput,
+} from '../shared/schemas/rpc';
+import type { PotWithIngredients } from '../lib/api';
 import {
+  buildCustomFoodFromDecomposedGroup,
   buildEditableItemsFromParse,
+  formatPotFractionLabel,
   selectItemCandidate,
   toCommitMealItems,
+  toCommitPotIngredients,
   toggleItemState,
   updateItemGrams,
+  updatePotItemFraction,
   type EditableMealItem,
 } from '../lib/confirmation';
 import { COLORS, formatViNumber, RADII, TABULAR_NUMS } from '../theme/tokens';
 import { useKeyboardHeight } from '../lib/useKeyboardHeight';
+
+export interface SavePotSubmitPayload {
+  name: string;
+  cookingMethod: CookingMethod | null;
+  plannedServings: number | null;
+  ingredients: CommitPotIngredientInput[];
+}
 
 interface ConfirmationCardProps {
   visible: boolean;
   loading?: boolean;
   inputKind?: 'text' | 'audio';
   parseResult: ParseResponse | null;
+  activePots?: ReadonlyArray<PotWithIngredients>;
   saving: boolean;
   onCancel: () => void;
   onSave: (payload: {
@@ -38,25 +56,58 @@ interface ConfirmationCardProps {
     transcript: string | null;
     wasEdited: boolean;
   }) => void;
+  onSavePot?: (payload: SavePotSubmitPayload) => void;
+  onSaveCustomFood?: (food: CommitCustomFoodInput) => Promise<void>;
 }
+
+type DisplayBlock =
+  | { kind: 'single'; row: EditableMealItem }
+  | { kind: 'decomposed_group'; dishName: string; rows: EditableMealItem[] };
+
+const POT_QUICK_FRACTIONS: ReadonlyArray<{ label: string; value: number }> = [
+  { label: '1/2', value: 0.5 },
+  { label: '1/3', value: 1 / 3 },
+  { label: '1/4', value: 0.25 },
+];
 
 export function ConfirmationCard({
   visible,
   loading = false,
   inputKind = 'text',
   parseResult,
+  activePots = [],
   saving,
   onCancel,
   onSave,
+  onSavePot,
+  onSaveCustomFood,
 }: ConfirmationCardProps) {
   const [items, setItems] = useState<EditableMealItem[]>([]);
   const [wasEdited, setWasEdited] = useState(false);
   const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>({});
   const [validationErr, setValidationErr] = useState<string | null>(null);
+
+  // Chế độ Nấu Nồi (intent === 'cook')
+  const [potName, setPotName] = useState('');
+  const [plannedServingsText, setPlannedServingsText] = useState('');
+
+  // Trạng thái lưu món riêng cho nhóm phân rã tầng 2
+  const [savingCustomDish, setSavingCustomDish] = useState<string | null>(null);
+  const [savedCustomDishes, setSavedCustomDishes] = useState<Record<string, boolean>>({});
+
   const keyboardHeight = useKeyboardHeight();
   const pulseAnim = useRef(new Animated.Value(0.45)).current;
 
   const isSkeleton = loading && !parseResult;
+  const isCookMode = parseResult?.intent === 'cook';
+
+  const activePotsById = useMemo(() => {
+    const map = new Map<string, PotWithIngredients>();
+    for (const p of activePots) {
+      map.set(p.id, p);
+    }
+    return map;
+  }, [activePots]);
 
   useEffect(() => {
     if (!isSkeleton) return;
@@ -80,10 +131,17 @@ export function ConfirmationCard({
 
   useEffect(() => {
     if (parseResult) {
-      const built = buildEditableItemsFromParse(parseResult.items);
+      const built = buildEditableItemsFromParse(parseResult.items, activePotsById);
       setItems(built);
       setWasEdited(false);
       setValidationErr(null);
+      setSavedCustomDishes({});
+      setSavingCustomDish(null);
+
+      setPotName(parseResult.pot_name ?? '');
+      setPlannedServingsText(
+        parseResult.planned_servings ? String(parseResult.planned_servings) : '',
+      );
 
       // Chỉ mở sẵn ngăn chỉnh cho món khớp mờ hoặc AI ước tính (progressive disclosure)
       const autoExpand: Record<string, boolean> = {};
@@ -101,13 +159,45 @@ export function ConfirmationCard({
       setWasEdited(false);
       setExpandedRows({});
       setValidationErr(null);
+      setPotName('');
+      setPlannedServingsText('');
+      setSavedCustomDishes({});
+      setSavingCustomDish(null);
     }
-  }, [parseResult]);
+  }, [parseResult, activePotsById]);
 
   const totals = useMemo(
     () => sumNutrition(items.map((it) => it.nutrition)),
     [items],
   );
+
+  const hasPotItem = useMemo(
+    () => items.some((it) => it.potId !== null),
+    [items],
+  );
+
+  // Gom nhóm các dòng phân rã (decomposed_from) để hiển thị thành bảng nhóm trực quan
+  const displayBlocks = useMemo<DisplayBlock[]>(() => {
+    const blocks: DisplayBlock[] = [];
+    const groupByDish = new Map<string, Extract<DisplayBlock, { kind: 'decomposed_group' }>>();
+
+    for (const row of items) {
+      const dish = row.flags.includes('decomposed') ? row.decomposedFrom : null;
+      if (dish) {
+        const key = dish.trim().toLowerCase();
+        let group = groupByDish.get(key);
+        if (!group) {
+          group = { kind: 'decomposed_group', dishName: dish, rows: [] };
+          groupByDish.set(key, group);
+          blocks.push(group);
+        }
+        group.rows.push(row);
+      } else {
+        blocks.push({ kind: 'single', row });
+      }
+    }
+    return blocks;
+  }, [items]);
 
   const toggleExpand = (localId: string) => {
     setExpandedRows((prev) => ({ ...prev, [localId]: !prev[localId] }));
@@ -121,14 +211,37 @@ export function ConfirmationCard({
     );
   };
 
-  const handleStepGrams = (localId: string, delta: number) => {
+  const handleStepGrams = (localId: string, delta: number, minGrams = 10) => {
     setValidationErr(null);
     setWasEdited(true);
     setItems((prev) =>
       prev.map((row) => {
         if (row.localId !== localId) return row;
-        const next = Math.max(10, Math.round(row.grams + delta));
+        const next = Math.max(minGrams, Math.round(row.grams + delta));
         return updateItemGrams(row, String(next));
+      }),
+    );
+  };
+
+  const handleSetPotFraction = (localId: string, fraction: number) => {
+    setValidationErr(null);
+    setWasEdited(true);
+    setItems((prev) =>
+      prev.map((row) =>
+        row.localId === localId ? updatePotItemFraction(row, fraction) : row,
+      ),
+    );
+  };
+
+  const handleStepPotPercent = (localId: string, deltaPct: number) => {
+    setValidationErr(null);
+    setWasEdited(true);
+    setItems((prev) =>
+      prev.map((row) => {
+        if (row.localId !== localId) return row;
+        const curPct = Math.round((row.portionFraction ?? 0.25) * 100);
+        const nextPct = Math.max(5, Math.min(100, curPct + deltaPct));
+        return updatePotItemFraction(row, nextPct / 100);
       }),
     );
   };
@@ -138,7 +251,7 @@ export function ConfirmationCard({
     setWasEdited(true);
     setItems((prev) =>
       prev.map((row) => {
-        if (row.localId !== localId || row.state === 'na') return row;
+        if (row.localId !== localId || row.state === 'na' || row.potId) return row;
         const nextState = row.state === 'raw' ? 'cooked' : 'raw';
         return toggleItemState(row, nextState);
       }),
@@ -161,14 +274,81 @@ export function ConfirmationCard({
     setItems((prev) => prev.filter((row) => row.localId !== localId));
   };
 
+  const handleSaveDecomposedAsCustomFood = async (
+    dishName: string,
+    groupRows: EditableMealItem[],
+  ) => {
+    if (!onSaveCustomFood || savingCustomDish) return;
+    setValidationErr(null);
+    setSavingCustomDish(dishName);
+    try {
+      const foodPayload = buildCustomFoodFromDecomposedGroup(dishName, groupRows);
+      await onSaveCustomFood(foodPayload);
+      setSavedCustomDishes((prev) => ({ ...prev, [dishName]: true }));
+    } catch (err) {
+      setValidationErr(
+        err instanceof Error ? err.message : 'Không lưu được món riêng.',
+      );
+    } finally {
+      setSavingCustomDish(null);
+    }
+  };
+
   const handleSavePress = () => {
     if (items.length === 0) {
-      setValidationErr('Cần ít nhất 1 món để lưu.');
+      setValidationErr(
+        isCookMode ? 'Cần ít nhất 1 nguyên liệu để tạo Nồi.' : 'Cần ít nhất 1 món để lưu.',
+      );
       return;
     }
-    const invalidRow = items.find((row) => !Number.isFinite(row.grams) || row.grams <= 0);
+
+    if (isCookMode) {
+      const cleanName = potName.trim();
+      if (!cleanName) {
+        setValidationErr('Nhập tên Nồi trước khi lưu.');
+        return;
+      }
+      const invalidRow = items.find(
+        (row) => !Number.isFinite(row.grams) || row.grams <= 0,
+      );
+      if (invalidRow) {
+        setValidationErr(`Nhập số gram > 0 cho "${invalidRow.display_name}".`);
+        return;
+      }
+      let plannedServings: number | null = null;
+      if (plannedServingsText.trim() !== '') {
+        const parsedServings = Number(plannedServingsText.replace(',', '.'));
+        if (!Number.isFinite(parsedServings) || parsedServings <= 0) {
+          setValidationErr('Số suất dự kiến phải lớn hơn 0.');
+          return;
+        }
+        plannedServings = parsedServings;
+      }
+
+      onSavePot?.({
+        name: cleanName,
+        cookingMethod: parseResult?.cooking_method ?? null,
+        plannedServings,
+        ingredients: toCommitPotIngredients(items),
+      });
+      return;
+    }
+
+    const invalidRow = items.find((row) => {
+      if (row.potId) {
+        return !(
+          (row.portionFraction !== null && row.portionFraction > 0) ||
+          row.grams > 0
+        );
+      }
+      return !Number.isFinite(row.grams) || row.grams <= 0;
+    });
     if (invalidRow) {
-      setValidationErr(`Nhập số gram > 0 cho "${invalidRow.display_name}".`);
+      setValidationErr(
+        invalidRow.potId
+          ? `Chọn tỷ lệ hoặc gram chín cho "${invalidRow.display_name}".`
+          : `Nhập số gram > 0 cho "${invalidRow.display_name}".`,
+      );
       return;
     }
 
@@ -179,7 +359,294 @@ export function ConfirmationCard({
     });
   };
 
+  const renderItemRow = (row: EditableMealItem, insideGroup = false) => {
+    const isPotRow = row.potId !== null;
+    const isOilRow = row.isOilSuggestion;
+    const isAiEstimate =
+      !isPotRow &&
+      (row.source === 'ai_estimate' || row.flags.includes('ai_estimate'));
+    const isLowConf = row.flags.includes('low_confidence');
+    const expanded = Boolean(expandedRows[row.localId]);
+
+    const stepDelta = isOilRow ? 5 : 50;
+    const minStep = isOilRow ? 1 : 10;
+
+    let portionSummary = `${Math.round(row.grams)}g`;
+    if (isPotRow) {
+      if (row.grams > 0 && row.potTotalCookedGrams) {
+        portionSummary = `${Math.round(row.grams)}g / ${Math.round(row.potTotalCookedGrams)}g (${Math.round((row.portionFraction ?? 0) * 100)}%)`;
+      } else if (row.portionFraction) {
+        portionSummary = formatPotFractionLabel(row.portionFraction);
+      }
+    }
+
+    return (
+      <View
+        key={row.localId}
+        style={[
+          insideGroup ? styles.groupItemCard : styles.itemCard,
+          isAiEstimate && styles.itemCardAmber,
+          isOilRow && styles.itemCardOil,
+        ]}
+      >
+        {/* Mặt gọn mặc định */}
+        <Pressable
+          style={styles.itemSummary}
+          onPress={() => toggleExpand(row.localId)}
+        >
+          <View style={styles.itemTopRow}>
+            <View style={styles.itemTitleRow}>
+              <Text style={styles.itemName} numberOfLines={1}>
+                {row.display_name}
+              </Text>
+              {isPotRow ? (
+                <View style={styles.potBadge}>
+                  <Text style={styles.potBadgeText}>Từ Nồi</Text>
+                </View>
+              ) : isOilRow ? (
+                <View style={styles.oilBadge}>
+                  <Text style={styles.oilBadgeText}>Dầu gợi ý</Text>
+                </View>
+              ) : row.state !== 'na' ? (
+                <Pressable
+                  style={[
+                    styles.statePill,
+                    row.state === 'raw'
+                      ? styles.statePillRaw
+                      : styles.statePillCooked,
+                  ]}
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    handleFlipState(row.localId);
+                  }}
+                >
+                  <Text
+                    style={[
+                      styles.statePillText,
+                      row.state === 'raw'
+                        ? styles.statePillTextRaw
+                        : styles.statePillTextCooked,
+                    ]}
+                  >
+                    {row.state === 'raw' ? 'Sống ⇄' : 'Chín ⇄'}
+                  </Text>
+                </Pressable>
+              ) : null}
+            </View>
+            <Text style={[styles.itemKcal, TABULAR_NUMS]}>
+              {Math.round(row.nutrition.kcal)}
+            </Text>
+          </View>
+
+          <View style={styles.itemBottomRow}>
+            <Text style={[styles.itemMeta, TABULAR_NUMS]} numberOfLines={1}>
+              {portionSummary} · Đạm {row.nutrition.protein_g}g · TB{' '}
+              {row.nutrition.carb_g}g · Béo {row.nutrition.fat_g}g
+            </Text>
+            <View style={styles.quickActionLinks}>
+              {isOilRow && !expanded ? (
+                <Pressable
+                  hitSlop={8}
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    handleDeleteRow(row.localId);
+                  }}
+                >
+                  <Text style={styles.removeOilLink}>Bỏ</Text>
+                </Pressable>
+              ) : null}
+              <Text style={styles.editLink}>{expanded ? 'Xong' : 'Sửa'}</Text>
+            </View>
+          </View>
+
+          {(isAiEstimate || isLowConf) ? (
+            <View style={styles.flagRow}>
+              {isAiEstimate ? (
+                <View style={styles.aiPill}>
+                  <Text style={styles.aiPillText}>✦ AI ước tính</Text>
+                </View>
+              ) : null}
+              {isLowConf && !isAiEstimate ? (
+                <View style={styles.lowConfPill}>
+                  <Text style={styles.lowConfPillText}>
+                    {isPotRow ? 'Chọn lại phần nồi' : 'Chọn lại món'}
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+        </Pressable>
+
+        {/* Ngăn chỉnh mở rộng */}
+        {expanded ? (
+          <View style={styles.drawer}>
+            {isPotRow ? (
+              <View style={styles.potDrawer}>
+                {/* Chọn nhanh tỷ lệ phần Nồi */}
+                <View style={styles.potChipRow}>
+                  {POT_QUICK_FRACTIONS.map((opt) => {
+                    const selected =
+                      row.portionFraction !== null &&
+                      Math.abs(row.portionFraction - opt.value) < 0.01;
+                    return (
+                      <Pressable
+                        key={opt.label}
+                        style={[
+                          styles.candChip,
+                          selected && styles.candChipSelected,
+                        ]}
+                        onPress={() => handleSetPotFraction(row.localId, opt.value)}
+                      >
+                        <Text
+                          style={[
+                            styles.candChipText,
+                            selected && styles.candChipTextSelected,
+                          ]}
+                        >
+                          {opt.label} nồi
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                  <Pressable
+                    style={styles.stepBtnSmall}
+                    onPress={() => handleStepPotPercent(row.localId, -5)}
+                  >
+                    <Text style={styles.stepBtnText}>−5%</Text>
+                  </Pressable>
+                  <Pressable
+                    style={styles.stepBtnSmall}
+                    onPress={() => handleStepPotPercent(row.localId, 5)}
+                  >
+                    <Text style={styles.stepBtnText}>+5%</Text>
+                  </Pressable>
+                </View>
+
+                {/* Nếu Nồi có tổng gram chín -> cho chỉnh trực tiếp theo gram chín */}
+                <View style={styles.drawerRow}>
+                  {row.potTotalCookedGrams && row.potTotalCookedGrams > 0 ? (
+                    <View style={styles.stepper}>
+                      <Pressable
+                        style={styles.stepBtn}
+                        onPress={() => handleStepGrams(row.localId, -50, 10)}
+                      >
+                        <Text style={styles.stepBtnText}>−50</Text>
+                      </Pressable>
+                      <View style={styles.gramInputWrap}>
+                        <TextInput
+                          style={[styles.gramInput, TABULAR_NUMS]}
+                          value={row.gramsText}
+                          onChangeText={(t) => handleGramsChange(row.localId, t)}
+                          keyboardType="decimal-pad"
+                          selectTextOnFocus
+                        />
+                        <Text style={styles.gramUnit}>g</Text>
+                      </View>
+                      <Pressable
+                        style={styles.stepBtn}
+                        onPress={() => handleStepGrams(row.localId, 50, 10)}
+                      >
+                        <Text style={styles.stepBtnText}>+50</Text>
+                      </Pressable>
+                    </View>
+                  ) : (
+                    <Text style={[styles.potPctLabel, TABULAR_NUMS]}>
+                      Đang chọn {Math.round((row.portionFraction ?? 0) * 100)}% nồi
+                    </Text>
+                  )}
+
+                  <Pressable
+                    style={styles.deleteBtn}
+                    onPress={() => handleDeleteRow(row.localId)}
+                  >
+                    <Text style={styles.deleteBtnText}>Xóa</Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : (
+              <>
+                <View style={styles.drawerRow}>
+                  <View style={styles.stepper}>
+                    <Pressable
+                      style={styles.stepBtn}
+                      onPress={() =>
+                        handleStepGrams(row.localId, -stepDelta, minStep)
+                      }
+                    >
+                      <Text style={styles.stepBtnText}>−{stepDelta}</Text>
+                    </Pressable>
+                    <View style={styles.gramInputWrap}>
+                      <TextInput
+                        style={[styles.gramInput, TABULAR_NUMS]}
+                        value={row.gramsText}
+                        onChangeText={(t) => handleGramsChange(row.localId, t)}
+                        keyboardType="decimal-pad"
+                        selectTextOnFocus
+                      />
+                      <Text style={styles.gramUnit}>g</Text>
+                    </View>
+                    <Pressable
+                      style={styles.stepBtn}
+                      onPress={() =>
+                        handleStepGrams(row.localId, stepDelta, minStep)
+                      }
+                    >
+                      <Text style={styles.stepBtnText}>+{stepDelta}</Text>
+                    </Pressable>
+                  </View>
+
+                  <Pressable
+                    style={styles.deleteBtn}
+                    onPress={() => handleDeleteRow(row.localId)}
+                  >
+                    <Text style={styles.deleteBtnText}>Xóa</Text>
+                  </Pressable>
+                </View>
+
+                {row.candidates.length > 1 || isAiEstimate ? (
+                  <View style={styles.candWrap}>
+                    {row.candidates.slice(0, 3).map((cand) => {
+                      const selected = cand.food_id === row.selectedFoodId;
+                      return (
+                        <Pressable
+                          key={cand.food_id}
+                          style={[
+                            styles.candChip,
+                            selected && styles.candChipSelected,
+                          ]}
+                          onPress={() => handlePickCandidate(row.localId, cand)}
+                        >
+                          <Text
+                            style={[
+                              styles.candChipText,
+                              selected && styles.candChipTextSelected,
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {cand.name_vi} · {cand.per_100g.kcal}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                ) : null}
+              </>
+            )}
+          </View>
+        ) : null}
+      </View>
+    );
+  };
+
   const question = parseResult?.questions?.[0];
+
+  const headerTitle = isSkeleton
+    ? inputKind === 'audio'
+      ? 'Đang nghe & phân tích...'
+      : 'Đang phân tích...'
+    : isCookMode
+      ? 'Tạo Nồi mới'
+      : 'Xác nhận bữa ăn';
 
   return (
     <Modal
@@ -200,13 +667,18 @@ export function ConfirmationCard({
 
           {/* Header tối giản */}
           <View style={styles.header}>
-            <Text style={styles.title}>
-              {isSkeleton
-                ? inputKind === 'audio'
-                  ? 'Đang nghe & phân tích...'
-                  : 'Đang phân tích...'
-                : 'Xác nhận bữa ăn'}
-            </Text>
+            <View style={styles.headerTitleWrap}>
+              <Text style={styles.title}>{headerTitle}</Text>
+              {!isSkeleton && isCookMode ? (
+                <View style={styles.modeTag}>
+                  <Text style={styles.modeTagText}>Nấu mẻ</Text>
+                </View>
+              ) : !isSkeleton && hasPotItem ? (
+                <View style={styles.modeTag}>
+                  <Text style={styles.modeTagText}>Ăn từ Nồi</Text>
+                </View>
+              ) : null}
+            </View>
             <Pressable
               style={styles.closeBtn}
               disabled={saving}
@@ -225,7 +697,6 @@ export function ConfirmationCard({
             </View>
           ) : (
             <>
-              {/* Bản chép lời gọn phía trên Thẻ để kiểm tra nhanh AI nghe đúng chưa */}
               {parseResult?.transcript ? (
                 <View style={styles.transcriptBox}>
                   <Text style={styles.transcriptText} numberOfLines={2}>
@@ -252,6 +723,33 @@ export function ConfirmationCard({
                 </View>
               </View>
 
+              {/* Ô tên Nồi & số suất dự kiến khi ở chế độ Nấu Nồi */}
+              {isCookMode ? (
+                <View style={styles.potMetaRow}>
+                  <TextInput
+                    style={styles.potNameInput}
+                    value={potName}
+                    onChangeText={(t) => {
+                      setPotName(t);
+                      setValidationErr(null);
+                    }}
+                    placeholder="Tên Nồi (vd: Thịt ba chỉ kho trứng)"
+                    placeholderTextColor={COLORS.inkSubtle}
+                  />
+                  <TextInput
+                    style={[styles.servingsInput, TABULAR_NUMS]}
+                    value={plannedServingsText}
+                    onChangeText={(t) => {
+                      setPlannedServingsText(t);
+                      setValidationErr(null);
+                    }}
+                    placeholder="Số suất"
+                    placeholderTextColor={COLORS.inkSubtle}
+                    keyboardType="decimal-pad"
+                  />
+                </View>
+              ) : null}
+
               {question ? (
                 <View style={styles.questionBox}>
                   <Text style={styles.questionText}>{question}</Text>
@@ -264,162 +762,73 @@ export function ConfirmationCard({
                 </View>
               ) : null}
 
-              {/* Danh sách món gọn — chạm 1 lần để bung chỉnh chi tiết */}
+              {/* Danh sách món / nhóm phân rã */}
               <ScrollView
                 style={styles.listScroll}
                 contentContainerStyle={styles.listContent}
                 keyboardShouldPersistTaps="handled"
               >
-                {items.length === 0 ? (
+                {displayBlocks.length === 0 ? (
                   <Text style={styles.emptyText}>Chưa nhận diện được món ăn</Text>
                 ) : (
-                  items.map((row) => {
-                    const isAiEstimate =
-                      row.source === 'ai_estimate' || row.flags.includes('ai_estimate');
-                    const isLowConf = row.flags.includes('low_confidence');
-                    const expanded = Boolean(expandedRows[row.localId]);
+                  displayBlocks.map((block) => {
+                    if (block.kind === 'single') {
+                      return renderItemRow(block.row, false);
+                    }
+
+                    const groupTotals = sumNutrition(
+                      block.rows.map((r) => r.nutrition),
+                    );
+                    const isSavingThis = savingCustomDish === block.dishName;
+                    const isSavedThis = Boolean(savedCustomDishes[block.dishName]);
 
                     return (
                       <View
-                        key={row.localId}
-                        style={[
-                          styles.itemCard,
-                          isAiEstimate && styles.itemCardAmber,
-                        ]}
+                        key={`decomp-${block.dishName}`}
+                        style={styles.decompGroup}
                       >
-                        {/* Mặt gọn mặc định */}
-                        <Pressable
-                          style={styles.itemSummary}
-                          onPress={() => toggleExpand(row.localId)}
-                        >
-                          <View style={styles.itemTopRow}>
-                            <View style={styles.itemTitleRow}>
-                              <Text style={styles.itemName} numberOfLines={1}>
-                                {row.display_name}
-                              </Text>
-                              {row.state !== 'na' ? (
-                                <Pressable
+                        <View style={styles.decompHeader}>
+                          <View style={styles.decompTitleWrap}>
+                            <Text style={styles.decompTitle} numberOfLines={1}>
+                              Phân rã: {block.dishName}
+                            </Text>
+                            <Text style={[styles.decompKcal, TABULAR_NUMS]}>
+                              {formatViNumber(groupTotals.kcal)} kcal
+                            </Text>
+                          </View>
+                          {onSaveCustomFood ? (
+                            <Pressable
+                              style={[
+                                styles.customFoodBtn,
+                                isSavedThis && styles.customFoodBtnSaved,
+                              ]}
+                              disabled={isSavingThis || isSavedThis || saving}
+                              onPress={() =>
+                                void handleSaveDecomposedAsCustomFood(
+                                  block.dishName,
+                                  block.rows,
+                                )
+                              }
+                            >
+                              {isSavingThis ? (
+                                <ActivityIndicator size="small" color={COLORS.brandDark} />
+                              ) : (
+                                <Text
                                   style={[
-                                    styles.statePill,
-                                    row.state === 'raw'
-                                      ? styles.statePillRaw
-                                      : styles.statePillCooked,
+                                    styles.customFoodBtnText,
+                                    isSavedThis && styles.customFoodBtnTextSaved,
                                   ]}
-                                  onPress={(e) => {
-                                    e.stopPropagation();
-                                    handleFlipState(row.localId);
-                                  }}
                                 >
-                                  <Text
-                                    style={[
-                                      styles.statePillText,
-                                      row.state === 'raw'
-                                        ? styles.statePillTextRaw
-                                        : styles.statePillTextCooked,
-                                    ]}
-                                  >
-                                    {row.state === 'raw' ? 'Sống ⇄' : 'Chín ⇄'}
-                                  </Text>
-                                </Pressable>
-                              ) : null}
-                            </View>
-                            <Text style={[styles.itemKcal, TABULAR_NUMS]}>
-                              {Math.round(row.nutrition.kcal)}
-                            </Text>
-                          </View>
-
-                          <View style={styles.itemBottomRow}>
-                            <Text style={[styles.itemMeta, TABULAR_NUMS]} numberOfLines={1}>
-                              {Math.round(row.grams)}g · Đạm {row.nutrition.protein_g}g · TB{' '}
-                              {row.nutrition.carb_g}g · Béo {row.nutrition.fat_g}g
-                            </Text>
-                            <Text style={styles.editLink}>
-                              {expanded ? 'Xong' : 'Sửa'}
-                            </Text>
-                          </View>
-
-                          {(isAiEstimate || isLowConf) ? (
-                            <View style={styles.flagRow}>
-                              {isAiEstimate ? (
-                                <View style={styles.aiPill}>
-                                  <Text style={styles.aiPillText}>✦ AI ước tính</Text>
-                                </View>
-                              ) : null}
-                              {isLowConf && !isAiEstimate ? (
-                                <View style={styles.lowConfPill}>
-                                  <Text style={styles.lowConfPillText}>Chọn lại món</Text>
-                                </View>
-                              ) : null}
-                            </View>
+                                  {isSavedThis ? '✓ Đã lưu riêng' : '+ Món riêng'}
+                                </Text>
+                              )}
+                            </Pressable>
                           ) : null}
-                        </Pressable>
+                        </View>
 
-                        {/* Ngăn chỉnh mở rộng */}
-                        {expanded ? (
-                          <View style={styles.drawer}>
-                            <View style={styles.drawerRow}>
-                              <View style={styles.stepper}>
-                                <Pressable
-                                  style={styles.stepBtn}
-                                  onPress={() => handleStepGrams(row.localId, -50)}
-                                >
-                                  <Text style={styles.stepBtnText}>−50</Text>
-                                </Pressable>
-                                <View style={styles.gramInputWrap}>
-                                  <TextInput
-                                    style={[styles.gramInput, TABULAR_NUMS]}
-                                    value={row.gramsText}
-                                    onChangeText={(t) => handleGramsChange(row.localId, t)}
-                                    keyboardType="decimal-pad"
-                                    selectTextOnFocus
-                                  />
-                                  <Text style={styles.gramUnit}>g</Text>
-                                </View>
-                                <Pressable
-                                  style={styles.stepBtn}
-                                  onPress={() => handleStepGrams(row.localId, 50)}
-                                >
-                                  <Text style={styles.stepBtnText}>+50</Text>
-                                </Pressable>
-                              </View>
-
-                              <Pressable
-                                style={styles.deleteBtn}
-                                onPress={() => handleDeleteRow(row.localId)}
-                              >
-                                <Text style={styles.deleteBtnText}>Xóa</Text>
-                              </Pressable>
-                            </View>
-
-                            {row.candidates.length > 1 || isAiEstimate ? (
-                              <View style={styles.candWrap}>
-                                {row.candidates.slice(0, 3).map((cand) => {
-                                  const selected = cand.food_id === row.selectedFoodId;
-                                  return (
-                                    <Pressable
-                                      key={cand.food_id}
-                                      style={[
-                                        styles.candChip,
-                                        selected && styles.candChipSelected,
-                                      ]}
-                                      onPress={() => handlePickCandidate(row.localId, cand)}
-                                    >
-                                      <Text
-                                        style={[
-                                          styles.candChipText,
-                                          selected && styles.candChipTextSelected,
-                                        ]}
-                                        numberOfLines={1}
-                                      >
-                                        {cand.name_vi} · {cand.per_100g.kcal}
-                                      </Text>
-                                    </Pressable>
-                                  );
-                                })}
-                              </View>
-                            ) : null}
-                          </View>
-                        ) : null}
+                        <View style={styles.decompItemsWrap}>
+                          {block.rows.map((r) => renderItemRow(r, true))}
+                        </View>
                       </View>
                     );
                   })
@@ -439,7 +848,9 @@ export function ConfirmationCard({
                 {saving ? (
                   <ActivityIndicator color="#FFFFFF" />
                 ) : (
-                  <Text style={styles.saveBtnText}>Lưu bữa ăn</Text>
+                  <Text style={styles.saveBtnText}>
+                    {isCookMode ? 'Lưu Nồi mới' : 'Lưu bữa ăn'}
+                  </Text>
                 )}
               </Pressable>
             </>
@@ -464,7 +875,7 @@ const styles = StyleSheet.create({
     paddingTop: 10,
     paddingHorizontal: 16,
     paddingBottom: Platform.OS === 'android' ? 18 : 26,
-    gap: 12,
+    gap: 10,
   },
   handle: {
     width: 38,
@@ -478,10 +889,26 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
   },
+  headerTitleWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   title: {
     fontSize: 19,
     fontWeight: '800',
     color: COLORS.ink,
+  },
+  modeTag: {
+    backgroundColor: COLORS.brandSoft,
+    borderRadius: RADII.pill,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+  },
+  modeTagText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: COLORS.brandDark,
   },
   closeBtn: {
     width: 34,
@@ -568,6 +995,35 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.fatSoft,
     color: COLORS.fat,
   },
+  potMetaRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  potNameInput: {
+    flex: 1,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong,
+    borderRadius: RADII.control,
+    paddingHorizontal: 12,
+    minHeight: 42,
+    fontSize: 14,
+    fontWeight: '700',
+    color: COLORS.ink,
+  },
+  servingsInput: {
+    width: 84,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong,
+    borderRadius: RADII.control,
+    paddingHorizontal: 10,
+    minHeight: 42,
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.ink,
+    textAlign: 'center',
+  },
   questionBox: {
     backgroundColor: COLORS.proteinSoft,
     borderRadius: RADII.control,
@@ -603,6 +1059,73 @@ const styles = StyleSheet.create({
     fontSize: 13,
     paddingVertical: 20,
   },
+  decompGroup: {
+    backgroundColor: COLORS.surface,
+    borderRadius: RADII.card,
+    borderWidth: 1,
+    borderColor: COLORS.brandBorder,
+    overflow: 'hidden',
+  },
+  decompHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: COLORS.brandSoft,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    gap: 8,
+  },
+  decompTitleWrap: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  decompTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: COLORS.brandDark,
+    flexShrink: 1,
+  },
+  decompKcal: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.inkSecondary,
+  },
+  customFoodBtn: {
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.brand,
+    borderRadius: RADII.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    minHeight: 30,
+    justifyContent: 'center',
+  },
+  customFoodBtnSaved: {
+    backgroundColor: COLORS.brand,
+    borderColor: COLORS.brand,
+  },
+  customFoodBtnText: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: COLORS.brandDark,
+  },
+  customFoodBtnTextSaved: {
+    color: '#FFFFFF',
+  },
+  decompItemsWrap: {
+    padding: 6,
+    gap: 6,
+    backgroundColor: COLORS.canvas,
+  },
+  groupItemCard: {
+    backgroundColor: COLORS.surface,
+    borderRadius: RADII.control,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    overflow: 'hidden',
+  },
   itemCard: {
     backgroundColor: COLORS.surface,
     borderRadius: RADII.card,
@@ -613,6 +1136,9 @@ const styles = StyleSheet.create({
   itemCardAmber: {
     borderColor: COLORS.amberBorder,
     backgroundColor: COLORS.amberSoft,
+  },
+  itemCardOil: {
+    borderColor: COLORS.amberBorder,
   },
   itemSummary: {
     paddingHorizontal: 14,
@@ -628,7 +1154,7 @@ const styles = StyleSheet.create({
   itemTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 7,
     flex: 1,
   },
   itemName: {
@@ -636,6 +1162,30 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: COLORS.ink,
     flexShrink: 1,
+  },
+  potBadge: {
+    backgroundColor: COLORS.brandSoft,
+    borderRadius: RADII.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  potBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.brandDark,
+  },
+  oilBadge: {
+    backgroundColor: COLORS.amberSoft,
+    borderWidth: 1,
+    borderColor: COLORS.amberBorder,
+    borderRadius: RADII.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  oilBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.amberDark,
   },
   statePill: {
     borderRadius: RADII.pill,
@@ -674,6 +1224,16 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     color: COLORS.inkMuted,
     flex: 1,
+  },
+  quickActionLinks: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  removeOilLink: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.danger,
   },
   editLink: {
     fontSize: 12,
@@ -714,6 +1274,26 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     gap: 10,
     backgroundColor: COLORS.surface,
+  },
+  potDrawer: {
+    gap: 10,
+  },
+  potChipRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
+  },
+  stepBtnSmall: {
+    backgroundColor: COLORS.surfaceSubtle,
+    borderRadius: RADII.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  potPctLabel: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.inkSecondary,
   },
   drawerRow: {
     flexDirection: 'row',

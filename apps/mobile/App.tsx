@@ -21,11 +21,12 @@ import { COLORS, RADII } from './src/theme/tokens';
 import { ConnectionCheckScreen } from './src/screens/ConnectionCheckScreen';
 import { HomeScreen } from './src/screens/HomeScreen';
 import { LoginScreen } from './src/screens/LoginScreen';
+import { PotsScreen } from './src/screens/PotsScreen';
 import { ProfileScreen } from './src/screens/ProfileScreen';
 
 // Cấu trúc tab thuần TypeScript (không cài native navigation).
-// M4 sẽ thêm 'pots' (Nồi) và M6 sẽ thêm 'pantry' (Tủ đồ) vào danh sách TABS.
-type TabId = 'home' | 'profile';
+// M4: Hôm nay | Nồi | Hồ sơ; M6 sẽ thêm 'pantry' (Tủ đồ).
+type TabId = 'home' | 'pots' | 'profile';
 
 interface TabConfig {
   id: TabId;
@@ -34,6 +35,7 @@ interface TabConfig {
 
 const TABS: ReadonlyArray<TabConfig> = [
   { id: 'home', label: 'Hôm nay' },
+  { id: 'pots', label: 'Nồi' },
   { id: 'profile', label: 'Hồ sơ' },
 ];
 
@@ -58,6 +60,27 @@ function TabGlyph({ id, active }: { id: TabId; active: boolean }) {
             },
           ]}
         />
+      </View>
+    );
+  }
+  if (id === 'pots') {
+    return (
+      <View style={styles.glyphBox}>
+        <View style={[styles.glyphPotKnob, { backgroundColor: color }]} />
+        <View style={[styles.glyphPotLid, { backgroundColor: color }]} />
+        <View style={styles.glyphPotBodyRow}>
+          <View style={[styles.glyphPotHandle, { backgroundColor: color }]} />
+          <View
+            style={[
+              styles.glyphPotBody,
+              {
+                borderColor: color,
+                backgroundColor: active ? COLORS.brand : 'transparent',
+              },
+            ]}
+          />
+          <View style={[styles.glyphPotHandle, { backgroundColor: color }]} />
+        </View>
       </View>
     );
   }
@@ -119,10 +142,23 @@ export default function App() {
   const [initializing, setInitializing] = useState(true);
 
   const [activeTab, setActiveTab] = useState<TabId>('home');
+  const [visitedTabs, setVisitedTabs] = useState<Record<TabId, boolean>>({
+    home: true,
+    pots: false,
+    profile: false,
+  });
   const [showDebugScreen, setShowDebugScreen] = useState(false);
+
+  const switchTab = useCallback((tab: TabId) => {
+    setActiveTab(tab);
+    setVisitedTabs((prev) => (prev[tab] ? prev : { ...prev, [tab]: true }));
+  }, []);
 
   const [profile, setProfile] = useState<Profile | null>(null);
   const [profileLoaded, setProfileLoaded] = useState(false);
+  const [homeRefreshTick, setHomeRefreshTick] = useState(0);
+  const [potsRefreshTick, setPotsRefreshTick] = useState(0);
+  const [potsInitialToast, setPotsInitialToast] = useState<string | null>(null);
   const keyboardHeight = useKeyboardHeight();
 
   useEffect(() => {
@@ -141,6 +177,7 @@ export default function App() {
         setProfile(null);
         setProfileLoaded(false);
         setActiveTab('home');
+        setVisitedTabs({ home: true, pots: false, profile: false });
         setShowDebugScreen(false);
       }
     });
@@ -174,6 +211,30 @@ export default function App() {
     }
   }, [session?.user?.id, loadProfile]);
 
+  const handlePotCreated = useCallback(
+    (info: { potName: string; defaultOilUpdated: boolean }) => {
+      setPotsRefreshTick((n) => n + 1);
+      setPotsInitialToast(
+        info.defaultOilUpdated
+          ? `Đã tạo Nồi · ${info.potName} (đã nhớ mức dầu mới)`
+          : `Đã tạo Nồi · ${info.potName}`,
+      );
+      if (info.defaultOilUpdated && session?.user?.id) {
+        void loadProfile(session.user.id);
+      }
+      switchTab('pots');
+    },
+    [session?.user?.id, loadProfile, switchTab],
+  );
+
+  const handlePotConsumed = useCallback(() => {
+    setPotsRefreshTick((n) => n + 1);
+  }, []);
+
+  const handleMealLoggedFromPot = useCallback(() => {
+    setHomeRefreshTick((n) => n + 1);
+  }, []);
+
   const topInset = Platform.OS === 'android' ? (RNStatusBar.currentHeight ?? 24) : 44;
 
   return (
@@ -194,22 +255,51 @@ export default function App() {
         ) : (
           <View style={styles.shell}>
             <View style={styles.contentArea}>
-              {activeTab === 'home' ? (
+              <View
+                style={[styles.tabPane, activeTab !== 'home' && styles.tabPaneHidden]}
+              >
                 <HomeScreen
                   userId={session.user.id}
                   profile={profile}
                   profileLoaded={profileLoaded}
-                  onGoToProfile={() => setActiveTab('profile')}
+                  refreshTick={homeRefreshTick}
+                  onGoToProfile={() => switchTab('profile')}
+                  onPotCreated={handlePotCreated}
+                  onPotConsumed={handlePotConsumed}
                 />
-              ) : (
-                <ProfileScreen
-                  userId={session.user.id}
-                  userEmail={session.user.email ?? session.user.id}
-                  profile={profile}
-                  onProfileSaved={(saved) => setProfile(saved)}
-                  onOpenDebug={() => setShowDebugScreen(true)}
-                />
-              )}
+              </View>
+
+              {visitedTabs.pots ? (
+                <View
+                  style={[styles.tabPane, activeTab !== 'pots' && styles.tabPaneHidden]}
+                >
+                  <PotsScreen
+                    userId={session.user.id}
+                    refreshTick={potsRefreshTick}
+                    initialToast={potsInitialToast}
+                    onClearInitialToast={() => setPotsInitialToast(null)}
+                    onMealLoggedFromPot={handleMealLoggedFromPot}
+                    onGoToHome={() => switchTab('home')}
+                  />
+                </View>
+              ) : null}
+
+              {visitedTabs.profile ? (
+                <View
+                  style={[
+                    styles.tabPane,
+                    activeTab !== 'profile' && styles.tabPaneHidden,
+                  ]}
+                >
+                  <ProfileScreen
+                    userId={session.user.id}
+                    userEmail={session.user.email ?? session.user.id}
+                    profile={profile}
+                    onProfileSaved={(saved) => setProfile(saved)}
+                    onOpenDebug={() => setShowDebugScreen(true)}
+                  />
+                </View>
+              ) : null}
             </View>
 
             {/* Ẩn Bottom Tab Bar khi bàn phím đang mở để vùng nhập liệu bám sát đỉnh bàn phím */}
@@ -221,7 +311,7 @@ export default function App() {
                     <Pressable
                       key={tab.id}
                       style={styles.tabItem}
-                      onPress={() => setActiveTab(tab.id)}
+                      onPress={() => switchTab(tab.id)}
                     >
                       <TabGlyph id={tab.id} active={active} />
                       <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>
@@ -256,6 +346,12 @@ const styles = StyleSheet.create({
   },
   contentArea: {
     flex: 1,
+  },
+  tabPane: {
+    flex: 1,
+  },
+  tabPaneHidden: {
+    display: 'none',
   },
   tabBar: {
     flexDirection: 'row',
@@ -294,6 +390,37 @@ const styles = StyleSheet.create({
     borderTopWidth: 0,
     borderBottomLeftRadius: 2,
     borderBottomRightRadius: 2,
+  },
+  glyphPotKnob: {
+    width: 4,
+    height: 2,
+    borderTopLeftRadius: 2,
+    borderTopRightRadius: 2,
+    marginBottom: 1,
+  },
+  glyphPotLid: {
+    width: 15,
+    height: 2,
+    borderRadius: 1,
+    marginBottom: 1.5,
+  },
+  glyphPotBodyRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+  },
+  glyphPotHandle: {
+    width: 2.5,
+    height: 2,
+    borderRadius: 1,
+    marginTop: 2,
+  },
+  glyphPotBody: {
+    width: 13,
+    height: 9,
+    borderWidth: 1.8,
+    borderBottomLeftRadius: 4,
+    borderBottomRightRadius: 4,
+    marginHorizontal: 1,
   },
   glyphUserHead: {
     width: 8,
