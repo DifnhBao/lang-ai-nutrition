@@ -195,7 +195,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
     authedSupabase = authCtx.supabase;
     authedUserId = authCtx.userId;
 
-    // 2. Bắt buộc có header Idempotency-Key (UUID)
+    // 2. Bắt buộc có header Idempotency-Key (UUID) & validate body trước khi truy vấn DB
     const idempotencyKey =
       req.headers.get('idempotency-key') ?? req.headers.get('Idempotency-Key');
     if (!isValidUuid(idempotencyKey)) {
@@ -206,23 +206,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
       );
     }
 
-    // Kiểm tra idempotency_keys -> nếu đã có thì trả ngay kết quả cũ
-    const { data: existingIdem, error: idemErr } = await authedSupabase
-      .from('idempotency_keys')
-      .select('response')
-      .eq('user_id', authedUserId)
-      .eq('key', idempotencyKey)
-      .maybeSingle();
-
-    if (idemErr) {
-      console.warn('[parse] idempotency lookup warning:', idemErr.message);
-    } else if (existingIdem?.response) {
-      return jsonResponse(existingIdem.response, 200, {
-        'X-Idempotency-Hit': 'true',
-      });
-    }
-
-    // 3. Validate request body
     let rawBody: unknown;
     try {
       rawBody = await req.json();
@@ -243,27 +226,37 @@ Deno.serve(async (req: Request): Promise<Response> => {
     const reqData = parsedReq.data;
     inputKindForLog = reqData.input.kind;
 
-    // M2A triển khai nhánh input.kind = 'text' (audio ở M3, image ở M5-M6)
-    if (reqData.input.kind !== 'text') {
+    // M3 hỗ trợ 'text' và 'audio' ('image' mở ở M5–M6)
+    if (reqData.input.kind !== 'text' && reqData.input.kind !== 'audio') {
       throw new HttpError(
         501,
         'UNSUPPORTED_INPUT_KIND',
-        `Nhánh input.kind='${reqData.input.kind}' sẽ được mở ở mốc sau (M2 hỗ trợ 'text')`,
+        `Nhánh input.kind='${reqData.input.kind}' sẽ được mở ở M5–M6 (hiện hỗ trợ 'text' và 'audio')`,
       );
     }
 
-    // 4. Kiểm tra rate limit theo ngày
-    const quota = await checkDailyRateLimit(authedSupabase, authedUserId, '/parse');
-    if (!quota.allowed) {
-      throw new HttpError(
-        429,
-        'RATE_LIMITED',
-        `Bạn đã vượt giới hạn ${quota.limit} lượt phân tích AI trong hôm nay`,
-      );
+    // Chặn file audio quá lớn (30s 16kHz AAC ~120–400KB; giới hạn trần ~2.5MB base64)
+    if (reqData.input.kind === 'audio') {
+      const b64Len = reqData.input.media_b64?.length ?? 0;
+      if (b64Len > 2_600_000) {
+        throw new HttpError(
+          413,
+          'AUDIO_TOO_LARGE',
+          'Đoạn ghi âm vượt quá giới hạn dung lượng (tối đa 30 giây).',
+        );
+      }
     }
 
-    // 5. Nạp ngữ cảnh nhẹ của người dùng song song
-    const [profileRes, pantryRes, potsRes, unitsRes] = await Promise.all([
+    // 3. Gom toàn bộ truy vấn đọc đầu luồng (idempotency + rate_limit + context) chạy 1 lượt song song
+    // để giảm thiểu overhead DB (~400–600ms so với gọi tuần tự).
+    const [idemRes, quota, profileRes, pantryRes, potsRes, unitsRes] = await Promise.all([
+      authedSupabase
+        .from('idempotency_keys')
+        .select('response')
+        .eq('user_id', authedUserId)
+        .eq('key', idempotencyKey)
+        .maybeSingle(),
+      checkDailyRateLimit(authedSupabase, authedUserId, '/parse'),
       authedSupabase
         .from('profiles')
         .select('portion_prefs, default_oil_g, tz')
@@ -289,6 +282,22 @@ Deno.serve(async (req: Request): Promise<Response> => {
         .is('food_id', null)
         .limit(100),
     ]);
+
+    if (idemRes.error) {
+      console.warn('[parse] idempotency lookup warning:', idemRes.error.message);
+    } else if (idemRes.data?.response) {
+      return jsonResponse(idemRes.data.response, 200, {
+        'X-Idempotency-Hit': 'true',
+      });
+    }
+
+    if (!quota.allowed) {
+      throw new HttpError(
+        429,
+        'RATE_LIMITED',
+        `Bạn đã vượt giới hạn ${quota.limit} lượt phân tích AI trong hôm nay`,
+      );
+    }
 
     const rawPrefs = (profileRes.data?.portion_prefs ?? { bat_com_g: 180 }) as Record<
       string,

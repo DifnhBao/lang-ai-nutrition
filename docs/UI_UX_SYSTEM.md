@@ -35,7 +35,7 @@
   - M6: `Hôm nay` | `Nồi` | `Tủ đồ` | `Hồ sơ`
 
 ## 4. Quy ước Mở rộng cho M3–M7
-- **M3 (Giọng nói):** gắn nút Micro nhấn giữ ngay trong khung `CaptureBar` neo đáy (cạnh ô nhập và nút gửi `↑`), hiện đồng hồ đếm gọn khi giữ.
+- **M3 (Giọng nói):** gắn nút Micro **bấm 1 lần để nói, bấm lần nữa (■) để dừng & gửi** ngay trong khung `CaptureBar` neo đáy (kèm đồng hồ đếm & nút Hủy).
 - **M4 (Nồi):** thẻ Nồi theo chuẩn gọn 2 dòng (`Tên nồi · còn ~2/3` | `Tổng kcal`), chạm mở Bottom Sheet chọn nhanh tỷ lệ (`1/2`, `1/3`, `1/4`, hoặc gram chín); dòng *Dầu ăn gợi ý* trên `ConfirmationCard` có nút xóa/sửa 1 chạm.
 - **M5–M6 (Ảnh nhãn & Tủ đồ):** nút Camera gọn trong `CaptureBar`; `LabelConfirmCard` làm nổi bật 2 lựa chọn ngắn (`Trên 100g` | `Trên 1 khẩu phần`); `PantryScreen` dạng danh sách gọn chọn nhanh nguyên liệu để tạo Nồi.
 - **M7 (Outbox):** banner 1 dòng trên đầu `HomeScreen` khi có mục `needs_review` (`Có 2 bữa chờ xác nhận ›`), chạm mở thẳng `ConfirmationCard`.

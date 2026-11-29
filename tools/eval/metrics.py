@@ -6,6 +6,8 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 
+from ingest.common import vn_norm
+
 
 @dataclass(frozen=True)
 class MatchEvalItem:
@@ -253,4 +255,270 @@ def suggest_hybrid_thresholds(
             "unknown_vec_min": round(unknown_vec_min, 5) if unknown_vec_min is not None else None,
             "unknown_score_max": round(unknown_score_max, 5) if unknown_score_max is not None else None,
         },
+    }
+
+
+# Giá tham khảo USD / 1M tokens (Gemini Flash-Lite & Flash)
+FLASH_LITE_INPUT_USD_PER_1M = 0.075
+FLASH_LITE_OUTPUT_USD_PER_1M = 0.30
+FLASH_HARD_INPUT_USD_PER_1M = 0.15
+FLASH_HARD_OUTPUT_USD_PER_1M = 0.60
+VND_PER_USD = 25500.0
+
+
+def estimate_call_cost_usd(
+    model: str,
+    prompt_tokens: int | None,
+    output_tokens: int | None,
+) -> float:
+    """Ước tính chi phí USD cho 1 lần gọi /parse dựa trên token ghi trong ai_calls."""
+    in_tok = max(0, int(prompt_tokens or 0))
+    out_tok = max(0, int(output_tokens or 0))
+    is_lite = "lite" in (model or "").lower()
+    in_rate = FLASH_LITE_INPUT_USD_PER_1M if is_lite else FLASH_HARD_INPUT_USD_PER_1M
+    out_rate = FLASH_LITE_OUTPUT_USD_PER_1M if is_lite else FLASH_HARD_OUTPUT_USD_PER_1M
+    return (in_tok * in_rate + out_tok * out_rate) / 1_000_000.0
+
+
+@dataclass(frozen=True)
+class ParseEvalItem:
+    id: str
+    input_kind: str  # 'text' | 'audio'
+    input_label: str
+    expected_intent: str
+    expected_items: tuple[Mapping[str, Any], ...]
+    tags: tuple[str, ...]
+    actual_intent: str
+    actual_transcript: str | None
+    actual_items: tuple[Mapping[str, Any], ...]
+    model: str
+    escalated: bool
+    latency_llm_ms: float
+    latency_embed_ms: float
+    latency_match_ms: float
+    latency_total_ms: float
+    prompt_tokens: int | None = None
+    output_tokens: int | None = None
+
+
+def _item_match_similarity(
+    pred_item: Mapping[str, Any],
+    exp_item: Mapping[str, Any],
+) -> float:
+    """Chấm điểm khớp giữa 1 món dự đoán và 1 món kỳ vọng (0..1)."""
+    exp_name = vn_norm(str(exp_item.get("food_name", "")))
+    if not exp_name:
+        return 0.0
+
+    pred_candidates: list[str] = []
+    match_obj = pred_item.get("match") or {}
+    cands = match_obj.get("candidates") or []
+    selected_id = match_obj.get("food_id")
+    if selected_id and cands:
+        for c in cands:
+            if c.get("food_id") == selected_id and c.get("name_vi"):
+                pred_candidates.append(vn_norm(str(c["name_vi"])))
+    if pred_item.get("raw_name"):
+        pred_candidates.append(vn_norm(str(pred_item["raw_name"])))
+
+    best = 0.0
+    exp_tokens = set(exp_name.split())
+    for cand_norm in pred_candidates:
+        if not cand_norm:
+            continue
+        if cand_norm == exp_name:
+            return 1.0
+        if exp_name in cand_norm or cand_norm in exp_name:
+            best = max(best, 0.85)
+            continue
+        cand_tokens = set(cand_norm.split())
+        if exp_tokens and cand_tokens:
+            overlap = len(exp_tokens & cand_tokens) / len(exp_tokens | cand_tokens)
+            best = max(best, overlap)
+    return best
+
+
+def _pair_parse_items(
+    pred_items: Sequence[Mapping[str, Any]],
+    exp_items: Sequence[Mapping[str, Any]],
+) -> list[tuple[Mapping[str, Any], Mapping[str, Any]]]:
+    """Ghép cặp greedy 1-1 giữa danh sách món dự đoán và kỳ vọng (ngưỡng >= 0.5)."""
+    scored: list[tuple[float, int, int]] = []
+    for pi, p in enumerate(pred_items):
+        for ei, e in enumerate(exp_items):
+            sim = _item_match_similarity(p, e)
+            if sim >= 0.5:
+                scored.append((sim, pi, ei))
+
+    scored.sort(key=lambda x: x[0], reverse=True)
+    used_p: set[int] = set()
+    used_e: set[int] = set()
+    pairs: list[tuple[Mapping[str, Any], Mapping[str, Any]]] = []
+    for _, pi, ei in scored:
+        if pi in used_p or ei in used_e:
+            continue
+        used_p.add(pi)
+        used_e.add(ei)
+        pairs.append((pred_items[pi], exp_items[ei]))
+    return pairs
+
+
+def compute_parse_metrics(records: Sequence[ParseEvalItem]) -> dict[str, Any]:
+    """Tính Intent Accuracy, Item F1, Gram MAE (%), State Accuracy, Latency p50/p95 và chi phí."""
+    total = len(records)
+    if total == 0:
+        return {
+            "total": 0,
+            "intent_accuracy": 0.0,
+            "item_precision": 0.0,
+            "item_recall": 0.0,
+            "item_f1": 0.0,
+            "gram_mae_pct": 0.0,
+            "state_accuracy": 0.0,
+            "flag_accuracy": None,
+            "escalated_count": 0,
+            "latency_ms": {
+                "llm": {"p50": 0.0, "p95": 0.0},
+                "embed": {"p50": 0.0, "p95": 0.0},
+                "match": {"p50": 0.0, "p95": 0.0},
+                "total": {"p50": 0.0, "p95": 0.0},
+            },
+            "cost": {
+                "mean_usd": 0.0,
+                "total_usd": 0.0,
+                "mean_vnd": 0.0,
+            },
+            "per_sample": [],
+        }
+
+    intent_hits = 0
+    tp = 0
+    total_pred = 0
+    total_exp = 0
+
+    gram_errs_pct: list[float] = []
+    state_hits = 0
+    state_total = 0
+    flag_hits = 0
+    flag_total = 0
+    escalated_count = 0
+
+    lat_llm: list[float] = []
+    lat_embed: list[float] = []
+    lat_match: list[float] = []
+    lat_total: list[float] = []
+    costs_usd: list[float] = []
+    per_sample: list[dict[str, Any]] = []
+
+    for rec in records:
+        intent_ok = rec.actual_intent == rec.expected_intent
+        if intent_ok:
+            intent_hits += 1
+        if rec.escalated:
+            escalated_count += 1
+
+        lat_llm.append(float(rec.latency_llm_ms))
+        lat_embed.append(float(rec.latency_embed_ms))
+        lat_match.append(float(rec.latency_match_ms))
+        lat_total.append(float(rec.latency_total_ms))
+        call_cost = estimate_call_cost_usd(rec.model, rec.prompt_tokens, rec.output_tokens)
+        costs_usd.append(call_cost)
+
+        pairs = _pair_parse_items(rec.actual_items, rec.expected_items)
+        s_tp = len(pairs)
+        s_pred = len(rec.actual_items)
+        s_exp = len(rec.expected_items)
+        tp += s_tp
+        total_pred += s_pred
+        total_exp += s_exp
+
+        sample_gram_errs: list[float] = []
+        sample_state_ok = 0
+        for p_item, e_item in pairs:
+            exp_g = float(e_item.get("grams", 0))
+            pred_g = float(p_item.get("grams", 0))
+            if exp_g > 0:
+                err_pct = abs(pred_g - exp_g) / exp_g * 100.0
+                gram_errs_pct.append(err_pct)
+                sample_gram_errs.append(err_pct)
+
+            if e_item.get("state"):
+                state_total += 1
+                if p_item.get("state") == e_item.get("state"):
+                    state_hits += 1
+                    sample_state_ok += 1
+
+            exp_flag = e_item.get("expect_flag")
+            if exp_flag:
+                flag_total += 1
+                if exp_flag in (p_item.get("flags") or []):
+                    flag_hits += 1
+
+        s_prec = s_tp / s_pred if s_pred > 0 else 0.0
+        s_rec = s_tp / s_exp if s_exp > 0 else 0.0
+        s_f1 = (2 * s_prec * s_rec / (s_prec + s_rec)) if (s_prec + s_rec) > 0 else 0.0
+        per_sample.append(
+            {
+                "id": rec.id,
+                "input_kind": rec.input_kind,
+                "input_label": rec.input_label,
+                "transcript": rec.actual_transcript,
+                "intent_ok": intent_ok,
+                "item_f1": round(s_f1, 4),
+                "matched": f"{s_tp}/{s_exp}",
+                "gram_mae_pct": round(sum(sample_gram_errs) / len(sample_gram_errs), 1)
+                if sample_gram_errs
+                else 0.0,
+                "state_ok": f"{sample_state_ok}/{s_tp}",
+                "latency_total_ms": round(rec.latency_total_ms, 0),
+                "latency_llm_ms": round(rec.latency_llm_ms, 0),
+                "cost_usd": call_cost,
+            }
+        )
+
+    precision = tp / total_pred if total_pred > 0 else 0.0
+    recall = tp / total_exp if total_exp > 0 else 0.0
+    f1 = (2 * precision * recall / (precision + recall)) if (precision + recall) > 0 else 0.0
+    mean_cost = sum(costs_usd) / total
+
+    return {
+        "total": total,
+        "intent_hits": intent_hits,
+        "intent_accuracy": round(intent_hits / total, 4),
+        "item_precision": round(precision, 4),
+        "item_recall": round(recall, 4),
+        "item_f1": round(f1, 4),
+        "tp": tp,
+        "total_pred_items": total_pred,
+        "total_exp_items": total_exp,
+        "gram_mae_pct": round(sum(gram_errs_pct) / len(gram_errs_pct), 2)
+        if gram_errs_pct
+        else 0.0,
+        "state_accuracy": round(state_hits / state_total, 4) if state_total > 0 else 0.0,
+        "flag_accuracy": round(flag_hits / flag_total, 4) if flag_total > 0 else None,
+        "escalated_count": escalated_count,
+        "latency_ms": {
+            "llm": {
+                "p50": round(percentile(lat_llm, 50), 1),
+                "p95": round(percentile(lat_llm, 95), 1),
+            },
+            "embed": {
+                "p50": round(percentile(lat_embed, 50), 1),
+                "p95": round(percentile(lat_embed, 95), 1),
+            },
+            "match": {
+                "p50": round(percentile(lat_match, 50), 1),
+                "p95": round(percentile(lat_match, 95), 1),
+            },
+            "total": {
+                "p50": round(percentile(lat_total, 50), 1),
+                "p95": round(percentile(lat_total, 95), 1),
+            },
+        },
+        "cost": {
+            "mean_usd": round(mean_cost, 6),
+            "total_usd": round(sum(costs_usd), 6),
+            "mean_vnd": round(mean_cost * VND_PER_USD, 2),
+        },
+        "per_sample": per_sample,
     }

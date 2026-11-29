@@ -40,7 +40,7 @@ const GEMINI_PARSE_RESPONSE_SCHEMA = {
       type: 'ARRAY',
       items: {
         type: 'OBJECT',
-        required: ['raw_name', 'grams', 'state', 'confidence'],
+        required: ['raw_name', 'grams', 'state', 'confidence', 'estimated_per_100g'],
         properties: {
           raw_name: { type: 'STRING' },
           qty: { type: 'NUMBER' },
@@ -176,9 +176,11 @@ export class GeminiProvider implements LlmProvider {
       { text: buildParseUserText(input) },
     ];
     if ((input.kind === 'audio' || input.kind === 'image') && input.media_b64 && input.mime) {
+      // Gemini REST API chấp nhận audio/mp4 cho container .m4a (audio/m4a đôi khi bị từ chối)
+      const normalizedMime = input.mime === 'audio/m4a' ? 'audio/mp4' : input.mime;
       parts.push({
         inline_data: {
-          mime_type: input.mime,
+          mime_type: normalizedMime,
           data: input.media_b64,
         },
       });

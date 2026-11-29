@@ -227,18 +227,12 @@ export async function upsertUserProfile(
   return saved;
 }
 
-/**
- * Gọi Edge Function POST /functions/v1/parse cho nhánh text (gắn JWT + Idempotency-Key UUID).
- */
-export async function parseTextMeal(
-  text: string,
+async function callParseEndpoint(
+  input:
+    | { kind: 'text'; text: string }
+    | { kind: 'audio'; media_b64: string; mime: 'audio/mp4' | 'audio/m4a' },
   tz = DEFAULT_TZ,
 ): Promise<ParseResponse> {
-  const trimmed = text.trim();
-  if (!trimmed) {
-    throw new Error('Vui lòng nhập nội dung bữa ăn.');
-  }
-
   const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
   const accessToken = sessionData.session?.access_token;
   if (sessionErr || !accessToken) {
@@ -255,10 +249,7 @@ export async function parseTextMeal(
       'Idempotency-Key': idempotencyKey,
     },
     body: JSON.stringify({
-      input: {
-        kind: 'text',
-        text: trimmed,
-      },
+      input,
       hint: 'auto',
       client_time: getVietnamIsoNow(),
       tz,
@@ -285,6 +276,34 @@ export async function parseTextMeal(
     throw new Error('Phản hồi từ AI không đúng định dạng hợp đồng.');
   }
   return parsed.data;
+}
+
+/**
+ * Gọi Edge Function POST /functions/v1/parse cho nhánh text (gắn JWT + Idempotency-Key UUID).
+ */
+export async function parseTextMeal(
+  text: string,
+  tz = DEFAULT_TZ,
+): Promise<ParseResponse> {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    throw new Error('Vui lòng nhập nội dung bữa ăn.');
+  }
+  return callParseEndpoint({ kind: 'text', text: trimmed }, tz);
+}
+
+/**
+ * Gọi Edge Function POST /functions/v1/parse cho nhánh giọng nói (1 lần gọi đa phương thức).
+ */
+export async function parseAudioMeal(
+  mediaBase64: string,
+  mime: 'audio/mp4' | 'audio/m4a' = 'audio/mp4',
+  tz = DEFAULT_TZ,
+): Promise<ParseResponse> {
+  if (!mediaBase64) {
+    throw new Error('Dữ liệu ghi âm trống.');
+  }
+  return callParseEndpoint({ kind: 'audio', media_b64: mediaBase64, mime }, tz);
 }
 
 /**

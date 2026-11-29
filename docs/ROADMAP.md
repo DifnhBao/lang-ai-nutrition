@@ -117,10 +117,10 @@ flowchart LR
 - `tools/eval/datasets/parse_audio_v1.jsonl`, cập nhật `tools/eval/run.py` cho `--suite parse`
 
 ### Tiêu chí kiểm tra trên S23 FE & kỹ thuật
-- [ ] Nhấn giữ micro trên S23 FE nói *"tối nay ăn 2 chén cơm với 2 lạng ức gà luộc và đĩa rau muống"* → nhận bản chép lời chính xác + Thẻ xác nhận đủ món.
-- [ ] Thử nói số lẻ & từ địa phương (*"lạng rưỡi ba rọi, nửa kí khoai lang"*) → quy đổi gram đúng (150g, 500g).
-- [ ] Kiểm tra bảng `ai_calls` có đầy đủ `latency_llm_ms`, `latency_embed_ms`, `latency_match_ms`, `latency_total_ms`, `prompt_tokens`, `output_tokens`.
-- [ ] Kiểm tra bucket Storage trống (không tự lưu file âm thanh gốc).
+- [x] Bấm micro trên S23 FE nói *"tối nay ăn 2 chén cơm với 2 lạng ức gà luộc và đĩa rau muống"* → nhận bản chép lời chính xác + Thẻ xác nhận đủ món.
+- [x] Thử nói số lẻ & từ địa phương (*"lạng rưỡi ba rọi, nửa kí khoai lang"*) → quy đổi gram đúng (150g, 500g).
+- [x] Kiểm tra bảng `ai_calls` có đầy đủ `latency_llm_ms`, `latency_embed_ms`, `latency_match_ms`, `latency_total_ms`, `prompt_tokens`, `output_tokens`.
+- [x] Kiểm tra bucket Storage trống (không tự lưu file âm thanh gốc).
 
 ---
 

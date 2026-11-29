@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Pressable,
   RefreshControl,
@@ -15,12 +15,14 @@ import {
   DEFAULT_TZ,
   fetchTodayMeals,
   getVietnamDateKey,
+  parseAudioMeal,
   parseTextMeal,
   readCachedQuickRepeat,
   refreshQuickRepeatItems,
   type QuickRepeatItem,
   type TodaySummaryData,
 } from '../lib/api';
+import { deleteTempAudioFile, readAudioAsBase64 } from '../lib/audio';
 import { COLORS, formatVietnamShortDate, RADII } from '../theme/tokens';
 import { useKeyboardHeight } from '../lib/useKeyboardHeight';
 import { CaptureBar } from '../components/CaptureBar';
@@ -56,11 +58,28 @@ export function HomeScreen({
 
   const [parsing, setParsing] = useState(false);
   const [pendingParse, setPendingParse] = useState<ParseResponse | null>(null);
+  const [pendingInputKind, setPendingInputKind] = useState<'text' | 'audio'>('text');
   const [savingMeal, setSavingMeal] = useState(false);
+
+  const pendingAudioUriRef = useRef<string | null>(null);
+  const activeParseRunIdRef = useRef(0);
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusToast, setStatusToast] = useState<string | null>(null);
   const keyboardHeight = useKeyboardHeight();
+
+  const cleanupPendingAudio = useCallback(() => {
+    if (pendingAudioUriRef.current) {
+      deleteTempAudioFile(pendingAudioUriRef.current);
+      pendingAudioUriRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      cleanupPendingAudio();
+    };
+  }, [cleanupPendingAudio]);
 
   useEffect(() => {
     if (!statusToast) return;
@@ -108,20 +127,74 @@ export function HomeScreen({
   }, [userId, loadData]);
 
   const handleSubmitText = async (text: string): Promise<boolean> => {
+    cleanupPendingAudio();
+    const runId = ++activeParseRunIdRef.current;
     setErrorMsg(null);
+    setPendingInputKind('text');
+    setPendingParse(null);
     setParsing(true);
     try {
       const result = await parseTextMeal(text, profile?.tz ?? DEFAULT_TZ);
+      if (activeParseRunIdRef.current !== runId) return false;
       setPendingParse(result);
       return true;
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : 'Không phân tích được bữa ăn.',
-      );
+      if (activeParseRunIdRef.current === runId) {
+        setErrorMsg(
+          err instanceof Error ? err.message : 'Không phân tích được bữa ăn.',
+        );
+      }
       return false;
     } finally {
-      setParsing(false);
+      if (activeParseRunIdRef.current === runId) {
+        setParsing(false);
+      }
     }
+  };
+
+  const handleVoiceCaptured = async (capture: { uri: string; durationMs: number }) => {
+    cleanupPendingAudio();
+    pendingAudioUriRef.current = capture.uri;
+
+    const runId = ++activeParseRunIdRef.current;
+    setErrorMsg(null);
+    setPendingInputKind('audio');
+    setPendingParse(null);
+    // Mở khung skeleton Thẻ xác nhận ngay khi thả nút để phản hồi tức thì
+    setParsing(true);
+
+    try {
+      const encoded = await readAudioAsBase64(capture.uri);
+      const result = await parseAudioMeal(
+        encoded.base64,
+        encoded.mime,
+        profile?.tz ?? DEFAULT_TZ,
+      );
+      if (activeParseRunIdRef.current !== runId) {
+        cleanupPendingAudio();
+        return;
+      }
+      setPendingParse(result);
+    } catch (err) {
+      cleanupPendingAudio();
+      if (activeParseRunIdRef.current === runId) {
+        setErrorMsg(
+          err instanceof Error ? err.message : 'Không xử lý được đoạn ghi âm.',
+        );
+      }
+    } finally {
+      if (activeParseRunIdRef.current === runId) {
+        setParsing(false);
+      }
+    }
+  };
+
+  const handleCancelConfirmation = () => {
+    if (savingMeal) return;
+    activeParseRunIdRef.current += 1;
+    setParsing(false);
+    setPendingParse(null);
+    cleanupPendingAudio();
   };
 
   const handleSaveConfirmedMeal = async (payload: {
@@ -133,12 +206,13 @@ export function HomeScreen({
     setErrorMsg(null);
     try {
       const res = await commitMealRpc({
-        inputKind: 'text',
+        inputKind: pendingInputKind,
         transcript: payload.transcript,
         wasEdited: payload.wasEdited,
         items: payload.items,
       });
       setPendingParse(null);
+      cleanupPendingAudio();
       setStatusToast(`Đã lưu · +${Math.round(res.total_kcal)} kcal`);
       await loadData(false);
     } catch (err) {
@@ -240,17 +314,23 @@ export function HomeScreen({
         />
       </ScrollView>
 
-      {/* Thanh nhập liệu neo đáy ngay vùng ngón cái */}
-      <CaptureBar loading={parsing} onSubmitText={handleSubmitText} />
+      {/* Thanh nhập liệu đa phương thức neo đáy ngay vùng ngón cái */}
+      <CaptureBar
+        loading={parsing}
+        onSubmitText={handleSubmitText}
+        onVoiceCaptured={(cap) => void handleVoiceCaptured(cap)}
+        onVoiceShortTap={() => setStatusToast('Đoạn ghi âm quá ngắn')}
+        onVoiceError={(msg) => setErrorMsg(msg)}
+      />
 
-      {/* Thẻ xác nhận dạng Bottom Sheet */}
+      {/* Thẻ xác nhận dạng Bottom Sheet (có khung skeleton khi đang nghe & phân tích) */}
       <ConfirmationCard
-        visible={pendingParse !== null}
+        visible={parsing || pendingParse !== null}
+        loading={parsing}
+        inputKind={pendingInputKind}
         parseResult={pendingParse}
         saving={savingMeal}
-        onCancel={() => {
-          if (!savingMeal) setPendingParse(null);
-        }}
+        onCancel={handleCancelConfirmation}
         onSave={(payload) => void handleSaveConfirmedMeal(payload)}
       />
     </View>

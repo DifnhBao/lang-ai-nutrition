@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -27,6 +28,8 @@ import { useKeyboardHeight } from '../lib/useKeyboardHeight';
 
 interface ConfirmationCardProps {
   visible: boolean;
+  loading?: boolean;
+  inputKind?: 'text' | 'audio';
   parseResult: ParseResponse | null;
   saving: boolean;
   onCancel: () => void;
@@ -39,6 +42,8 @@ interface ConfirmationCardProps {
 
 export function ConfirmationCard({
   visible,
+  loading = false,
+  inputKind = 'text',
   parseResult,
   saving,
   onCancel,
@@ -49,6 +54,29 @@ export function ConfirmationCard({
   const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>({});
   const [validationErr, setValidationErr] = useState<string | null>(null);
   const keyboardHeight = useKeyboardHeight();
+  const pulseAnim = useRef(new Animated.Value(0.45)).current;
+
+  const isSkeleton = loading && !parseResult;
+
+  useEffect(() => {
+    if (!isSkeleton) return;
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, {
+          toValue: 1,
+          duration: 650,
+          useNativeDriver: true,
+        }),
+        Animated.timing(pulseAnim, {
+          toValue: 0.45,
+          duration: 650,
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [isSkeleton, pulseAnim]);
 
   useEffect(() => {
     if (parseResult) {
@@ -172,7 +200,13 @@ export function ConfirmationCard({
 
           {/* Header tối giản */}
           <View style={styles.header}>
-            <Text style={styles.title}>Xác nhận bữa ăn</Text>
+            <Text style={styles.title}>
+              {isSkeleton
+                ? inputKind === 'audio'
+                  ? 'Đang nghe & phân tích...'
+                  : 'Đang phân tích...'
+                : 'Xác nhận bữa ăn'}
+            </Text>
             <Pressable
               style={styles.closeBtn}
               disabled={saving}
@@ -182,214 +216,234 @@ export function ConfirmationCard({
             </Pressable>
           </View>
 
-          {/* Thanh tổng macro sống */}
-          <View style={styles.totalBar}>
-            <Text style={[styles.totalKcal, TABULAR_NUMS]}>
-              {formatViNumber(totals.kcal)} kcal
-            </Text>
-            <View style={styles.totalPills}>
-              <Text style={[styles.macroChip, styles.proteinChip, TABULAR_NUMS]}>
-                Đạm {Math.round(totals.protein_g)}g
-              </Text>
-              <Text style={[styles.macroChip, styles.carbChip, TABULAR_NUMS]}>
-                TB {Math.round(totals.carb_g)}g
-              </Text>
-              <Text style={[styles.macroChip, styles.fatChip, TABULAR_NUMS]}>
-                Béo {Math.round(totals.fat_g)}g
-              </Text>
+          {isSkeleton ? (
+            <View style={styles.skeletonWrap}>
+              <Animated.View style={[styles.skeletonBar, { opacity: pulseAnim }]} />
+              <Animated.View style={[styles.skeletonCard, { opacity: pulseAnim }]} />
+              <Animated.View style={[styles.skeletonCard, { opacity: pulseAnim }]} />
+              <Animated.View style={[styles.skeletonCardShort, { opacity: pulseAnim }]} />
             </View>
-          </View>
+          ) : (
+            <>
+              {/* Bản chép lời gọn phía trên Thẻ để kiểm tra nhanh AI nghe đúng chưa */}
+              {parseResult?.transcript ? (
+                <View style={styles.transcriptBox}>
+                  <Text style={styles.transcriptText} numberOfLines={2}>
+                    “{parseResult.transcript}”
+                  </Text>
+                </View>
+              ) : null}
 
-          {question ? (
-            <View style={styles.questionBox}>
-              <Text style={styles.questionText}>{question}</Text>
-            </View>
-          ) : null}
+              {/* Thanh tổng macro sống */}
+              <View style={styles.totalBar}>
+                <Text style={[styles.totalKcal, TABULAR_NUMS]}>
+                  {formatViNumber(totals.kcal)} kcal
+                </Text>
+                <View style={styles.totalPills}>
+                  <Text style={[styles.macroChip, styles.proteinChip, TABULAR_NUMS]}>
+                    Đạm {Math.round(totals.protein_g)}g
+                  </Text>
+                  <Text style={[styles.macroChip, styles.carbChip, TABULAR_NUMS]}>
+                    TB {Math.round(totals.carb_g)}g
+                  </Text>
+                  <Text style={[styles.macroChip, styles.fatChip, TABULAR_NUMS]}>
+                    Béo {Math.round(totals.fat_g)}g
+                  </Text>
+                </View>
+              </View>
 
-          {validationErr ? (
-            <View style={styles.errorBox}>
-              <Text style={styles.errorText}>{validationErr}</Text>
-            </View>
-          ) : null}
+              {question ? (
+                <View style={styles.questionBox}>
+                  <Text style={styles.questionText}>{question}</Text>
+                </View>
+              ) : null}
 
-          {/* Danh sách món gọn — chạm 1 lần để bung chỉnh chi tiết */}
-          <ScrollView
-            style={styles.listScroll}
-            contentContainerStyle={styles.listContent}
-            keyboardShouldPersistTaps="handled"
-          >
-            {items.length === 0 ? (
-              <Text style={styles.emptyText}>Đã xóa hết món</Text>
-            ) : (
-              items.map((row) => {
-                const isAiEstimate =
-                  row.source === 'ai_estimate' || row.flags.includes('ai_estimate');
-                const isLowConf = row.flags.includes('low_confidence');
-                const expanded = Boolean(expandedRows[row.localId]);
+              {validationErr ? (
+                <View style={styles.errorBox}>
+                  <Text style={styles.errorText}>{validationErr}</Text>
+                </View>
+              ) : null}
 
-                return (
-                  <View
-                    key={row.localId}
-                    style={[
-                      styles.itemCard,
-                      isAiEstimate && styles.itemCardAmber,
-                    ]}
-                  >
-                    {/* Mặt gọn mặc định */}
-                    <Pressable
-                      style={styles.itemSummary}
-                      onPress={() => toggleExpand(row.localId)}
-                    >
-                      <View style={styles.itemTopRow}>
-                        <View style={styles.itemTitleRow}>
-                          <Text style={styles.itemName} numberOfLines={1}>
-                            {row.display_name}
-                          </Text>
-                          {row.state !== 'na' ? (
-                            <Pressable
-                              style={[
-                                styles.statePill,
-                                row.state === 'raw'
-                                  ? styles.statePillRaw
-                                  : styles.statePillCooked,
-                              ]}
-                              onPress={(e) => {
-                                e.stopPropagation();
-                                handleFlipState(row.localId);
-                              }}
-                            >
-                              <Text
-                                style={[
-                                  styles.statePillText,
-                                  row.state === 'raw'
-                                    ? styles.statePillTextRaw
-                                    : styles.statePillTextCooked,
-                                ]}
-                              >
-                                {row.state === 'raw' ? 'Sống ⇄' : 'Chín ⇄'}
+              {/* Danh sách món gọn — chạm 1 lần để bung chỉnh chi tiết */}
+              <ScrollView
+                style={styles.listScroll}
+                contentContainerStyle={styles.listContent}
+                keyboardShouldPersistTaps="handled"
+              >
+                {items.length === 0 ? (
+                  <Text style={styles.emptyText}>Chưa nhận diện được món ăn</Text>
+                ) : (
+                  items.map((row) => {
+                    const isAiEstimate =
+                      row.source === 'ai_estimate' || row.flags.includes('ai_estimate');
+                    const isLowConf = row.flags.includes('low_confidence');
+                    const expanded = Boolean(expandedRows[row.localId]);
+
+                    return (
+                      <View
+                        key={row.localId}
+                        style={[
+                          styles.itemCard,
+                          isAiEstimate && styles.itemCardAmber,
+                        ]}
+                      >
+                        {/* Mặt gọn mặc định */}
+                        <Pressable
+                          style={styles.itemSummary}
+                          onPress={() => toggleExpand(row.localId)}
+                        >
+                          <View style={styles.itemTopRow}>
+                            <View style={styles.itemTitleRow}>
+                              <Text style={styles.itemName} numberOfLines={1}>
+                                {row.display_name}
                               </Text>
-                            </Pressable>
-                          ) : null}
-                        </View>
-                        <Text style={[styles.itemKcal, TABULAR_NUMS]}>
-                          {Math.round(row.nutrition.kcal)}
-                        </Text>
-                      </View>
-
-                      <View style={styles.itemBottomRow}>
-                        <Text style={[styles.itemMeta, TABULAR_NUMS]} numberOfLines={1}>
-                          {Math.round(row.grams)}g · Đạm {row.nutrition.protein_g}g · TB{' '}
-                          {row.nutrition.carb_g}g · Béo {row.nutrition.fat_g}g
-                        </Text>
-                        <Text style={styles.editLink}>
-                          {expanded ? 'Xong' : 'Sửa'}
-                        </Text>
-                      </View>
-
-                      {(isAiEstimate || isLowConf) ? (
-                        <View style={styles.flagRow}>
-                          {isAiEstimate ? (
-                            <View style={styles.aiPill}>
-                              <Text style={styles.aiPillText}>✦ AI ước tính</Text>
-                            </View>
-                          ) : null}
-                          {isLowConf && !isAiEstimate ? (
-                            <View style={styles.lowConfPill}>
-                              <Text style={styles.lowConfPillText}>Chọn lại món</Text>
-                            </View>
-                          ) : null}
-                        </View>
-                      ) : null}
-                    </Pressable>
-
-                    {/* Ngăn chỉnh mở rộng */}
-                    {expanded ? (
-                      <View style={styles.drawer}>
-                        <View style={styles.drawerRow}>
-                          <View style={styles.stepper}>
-                            <Pressable
-                              style={styles.stepBtn}
-                              onPress={() => handleStepGrams(row.localId, -50)}
-                            >
-                              <Text style={styles.stepBtnText}>−50</Text>
-                            </Pressable>
-                            <View style={styles.gramInputWrap}>
-                              <TextInput
-                                style={[styles.gramInput, TABULAR_NUMS]}
-                                value={row.gramsText}
-                                onChangeText={(t) => handleGramsChange(row.localId, t)}
-                                keyboardType="decimal-pad"
-                                selectTextOnFocus
-                              />
-                              <Text style={styles.gramUnit}>g</Text>
-                            </View>
-                            <Pressable
-                              style={styles.stepBtn}
-                              onPress={() => handleStepGrams(row.localId, 50)}
-                            >
-                              <Text style={styles.stepBtnText}>+50</Text>
-                            </Pressable>
-                          </View>
-
-                          <Pressable
-                            style={styles.deleteBtn}
-                            onPress={() => handleDeleteRow(row.localId)}
-                          >
-                            <Text style={styles.deleteBtnText}>Xóa</Text>
-                          </Pressable>
-                        </View>
-
-                        {row.candidates.length > 1 || isAiEstimate ? (
-                          <View style={styles.candWrap}>
-                            {row.candidates.slice(0, 3).map((cand) => {
-                              const selected = cand.food_id === row.selectedFoodId;
-                              return (
+                              {row.state !== 'na' ? (
                                 <Pressable
-                                  key={cand.food_id}
                                   style={[
-                                    styles.candChip,
-                                    selected && styles.candChipSelected,
+                                    styles.statePill,
+                                    row.state === 'raw'
+                                      ? styles.statePillRaw
+                                      : styles.statePillCooked,
                                   ]}
-                                  onPress={() => handlePickCandidate(row.localId, cand)}
+                                  onPress={(e) => {
+                                    e.stopPropagation();
+                                    handleFlipState(row.localId);
+                                  }}
                                 >
                                   <Text
                                     style={[
-                                      styles.candChipText,
-                                      selected && styles.candChipTextSelected,
+                                      styles.statePillText,
+                                      row.state === 'raw'
+                                        ? styles.statePillTextRaw
+                                        : styles.statePillTextCooked,
                                     ]}
-                                    numberOfLines={1}
                                   >
-                                    {cand.name_vi} · {cand.per_100g.kcal}
+                                    {row.state === 'raw' ? 'Sống ⇄' : 'Chín ⇄'}
                                   </Text>
                                 </Pressable>
-                              );
-                            })}
+                              ) : null}
+                            </View>
+                            <Text style={[styles.itemKcal, TABULAR_NUMS]}>
+                              {Math.round(row.nutrition.kcal)}
+                            </Text>
+                          </View>
+
+                          <View style={styles.itemBottomRow}>
+                            <Text style={[styles.itemMeta, TABULAR_NUMS]} numberOfLines={1}>
+                              {Math.round(row.grams)}g · Đạm {row.nutrition.protein_g}g · TB{' '}
+                              {row.nutrition.carb_g}g · Béo {row.nutrition.fat_g}g
+                            </Text>
+                            <Text style={styles.editLink}>
+                              {expanded ? 'Xong' : 'Sửa'}
+                            </Text>
+                          </View>
+
+                          {(isAiEstimate || isLowConf) ? (
+                            <View style={styles.flagRow}>
+                              {isAiEstimate ? (
+                                <View style={styles.aiPill}>
+                                  <Text style={styles.aiPillText}>✦ AI ước tính</Text>
+                                </View>
+                              ) : null}
+                              {isLowConf && !isAiEstimate ? (
+                                <View style={styles.lowConfPill}>
+                                  <Text style={styles.lowConfPillText}>Chọn lại món</Text>
+                                </View>
+                              ) : null}
+                            </View>
+                          ) : null}
+                        </Pressable>
+
+                        {/* Ngăn chỉnh mở rộng */}
+                        {expanded ? (
+                          <View style={styles.drawer}>
+                            <View style={styles.drawerRow}>
+                              <View style={styles.stepper}>
+                                <Pressable
+                                  style={styles.stepBtn}
+                                  onPress={() => handleStepGrams(row.localId, -50)}
+                                >
+                                  <Text style={styles.stepBtnText}>−50</Text>
+                                </Pressable>
+                                <View style={styles.gramInputWrap}>
+                                  <TextInput
+                                    style={[styles.gramInput, TABULAR_NUMS]}
+                                    value={row.gramsText}
+                                    onChangeText={(t) => handleGramsChange(row.localId, t)}
+                                    keyboardType="decimal-pad"
+                                    selectTextOnFocus
+                                  />
+                                  <Text style={styles.gramUnit}>g</Text>
+                                </View>
+                                <Pressable
+                                  style={styles.stepBtn}
+                                  onPress={() => handleStepGrams(row.localId, 50)}
+                                >
+                                  <Text style={styles.stepBtnText}>+50</Text>
+                                </Pressable>
+                              </View>
+
+                              <Pressable
+                                style={styles.deleteBtn}
+                                onPress={() => handleDeleteRow(row.localId)}
+                              >
+                                <Text style={styles.deleteBtnText}>Xóa</Text>
+                              </Pressable>
+                            </View>
+
+                            {row.candidates.length > 1 || isAiEstimate ? (
+                              <View style={styles.candWrap}>
+                                {row.candidates.slice(0, 3).map((cand) => {
+                                  const selected = cand.food_id === row.selectedFoodId;
+                                  return (
+                                    <Pressable
+                                      key={cand.food_id}
+                                      style={[
+                                        styles.candChip,
+                                        selected && styles.candChipSelected,
+                                      ]}
+                                      onPress={() => handlePickCandidate(row.localId, cand)}
+                                    >
+                                      <Text
+                                        style={[
+                                          styles.candChipText,
+                                          selected && styles.candChipTextSelected,
+                                        ]}
+                                        numberOfLines={1}
+                                      >
+                                        {cand.name_vi} · {cand.per_100g.kcal}
+                                      </Text>
+                                    </Pressable>
+                                  );
+                                })}
+                              </View>
+                            ) : null}
                           </View>
                         ) : null}
                       </View>
-                    ) : null}
-                  </View>
-                );
-              })
-            )}
-          </ScrollView>
+                    );
+                  })
+                )}
+              </ScrollView>
 
-          {/* 1 nút hành động chính to rõ ngay tầm ngón cái */}
-          <Pressable
-            style={({ pressed }) => [
-              styles.saveBtn,
-              (saving || items.length === 0) && styles.saveBtnDisabled,
-              pressed && !saving && items.length > 0 && styles.saveBtnPressed,
-            ]}
-            disabled={saving || items.length === 0}
-            onPress={handleSavePress}
-          >
-            {saving ? (
-              <ActivityIndicator color="#FFFFFF" />
-            ) : (
-              <Text style={styles.saveBtnText}>Lưu bữa ăn</Text>
-            )}
-          </Pressable>
+              {/* 1 nút hành động chính to rõ ngay tầm ngón cái */}
+              <Pressable
+                style={({ pressed }) => [
+                  styles.saveBtn,
+                  (saving || items.length === 0) && styles.saveBtnDisabled,
+                  pressed && !saving && items.length > 0 && styles.saveBtnPressed,
+                ]}
+                disabled={saving || items.length === 0}
+                onPress={handleSavePress}
+              >
+                {saving ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.saveBtnText}>Lưu bữa ăn</Text>
+                )}
+              </Pressable>
+            </>
+          )}
         </View>
       </KeyboardAvoidingView>
     </Modal>
@@ -441,6 +495,38 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
     color: COLORS.inkSecondary,
+  },
+  transcriptBox: {
+    backgroundColor: COLORS.surfaceSubtle,
+    borderRadius: RADII.control,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  transcriptText: {
+    fontSize: 13,
+    fontStyle: 'italic',
+    color: COLORS.inkSecondary,
+    lineHeight: 18,
+  },
+  skeletonWrap: {
+    gap: 10,
+    paddingVertical: 6,
+    paddingBottom: 14,
+  },
+  skeletonBar: {
+    height: 44,
+    borderRadius: RADII.card,
+    backgroundColor: COLORS.border,
+  },
+  skeletonCard: {
+    height: 68,
+    borderRadius: RADII.card,
+    backgroundColor: COLORS.border,
+  },
+  skeletonCardShort: {
+    height: 52,
+    borderRadius: RADII.card,
+    backgroundColor: COLORS.border,
   },
   totalBar: {
     flexDirection: 'row',

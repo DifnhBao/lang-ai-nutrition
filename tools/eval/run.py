@@ -1,16 +1,20 @@
-r"""Eval runner v0 cho LẠNG (M2: suite match so sánh trgm_only vs hybrid).
+r"""Eval runner cho LẠNG (hỗ trợ --suite match và --suite parse cho text/audio).
 
 Chạy từ thư mục tools/:
   .\.venv\Scripts\python -m eval.run --suite match --modes trgm_only,hybrid
+  .\.venv\Scripts\python -m eval.run --suite parse --dataset eval/datasets/parse_text_v1.jsonl
+  .\.venv\Scripts\python -m eval.run --suite parse --dataset eval/datasets/parse_audio_v1.jsonl
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import datetime as dt
 import json
 import sys
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -18,8 +22,10 @@ import httpx
 
 from eval.metrics import (
     MatchEvalItem,
+    ParseEvalItem,
     UnknownProbeResult,
     compute_match_metrics,
+    compute_parse_metrics,
     suggest_hybrid_thresholds,
 )
 from ingest.common import TOOLS_DIR, load_tools_env, require_env
@@ -65,7 +71,7 @@ def sign_in_eval_user(
     return str(token)
 
 
-def load_match_dataset(path: Path) -> list[dict[str, Any]]:
+def load_jsonl_dataset(path: Path, required_keys: tuple[str, ...]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     with path.open("r", encoding="utf-8") as f:
         for lineno, line in enumerate(f, start=1):
@@ -73,7 +79,7 @@ def load_match_dataset(path: Path) -> list[dict[str, Any]]:
             if not stripped:
                 continue
             row = json.loads(stripped)
-            for req_key in ("id", "query", "expected_food_id"):
+            for req_key in required_keys:
                 if req_key not in row:
                     raise ValueError(f"Thiếu trường '{req_key}' tại dòng {lineno} của {path}")
             rows.append(row)
@@ -114,7 +120,6 @@ def call_match_endpoint(
     results = payload.get("results") or []
     candidates = results[0].get("candidates", []) if results else []
     meta = payload.get("meta") or {}
-    # Dùng total_ms phía server (bao gồm embed + match) nếu có, fallback wall_ms
     server_ms = float(meta.get("total_ms", wall_ms))
     return candidates, server_ms, meta
 
@@ -193,11 +198,132 @@ def run_unknown_probes(
     return probes
 
 
+def fetch_ai_call_tokens(
+    client: httpx.Client,
+    supabase_url: str,
+    anon_key: str,
+    jwt: str,
+    request_id: str,
+) -> tuple[int | None, int | None]:
+    resp = client.get(
+        f"{supabase_url.rstrip('/')}/rest/v1/ai_calls",
+        headers={
+            "apikey": anon_key,
+            "Authorization": f"Bearer {jwt}",
+        },
+        params={
+            "request_id": f"eq.{request_id}",
+            "select": "prompt_tokens,output_tokens",
+            "limit": "1",
+        },
+    )
+    if resp.status_code >= 400:
+        return None, None
+    rows = resp.json() or []
+    if not rows:
+        return None, None
+    return rows[0].get("prompt_tokens"), rows[0].get("output_tokens")
+
+
+def run_parse_suite(
+    client: httpx.Client,
+    supabase_url: str,
+    anon_key: str,
+    jwt: str,
+    dataset: list[dict[str, Any]],
+) -> tuple[list[ParseEvalItem], dict[str, Any], int]:
+    records: list[ParseEvalItem] = []
+    skipped = 0
+    now_iso = dt.datetime.now(dt.timezone(dt.timedelta(hours=7))).isoformat(timespec="seconds")
+
+    for row in dataset:
+        sample_id = str(row["id"])
+        audio_path_raw = row.get("audio_path")
+        if audio_path_raw:
+            audio_file = EVAL_DIR / str(audio_path_raw)
+            if not audio_file.exists():
+                print(
+                    f"  [bỏ qua] {sample_id}: chưa có tệp ghi âm tại {audio_file}"
+                )
+                skipped += 1
+                continue
+            b64_data = base64.b64encode(audio_file.read_bytes()).decode("ascii")
+            input_kind = "audio"
+            input_payload: dict[str, Any] = {
+                "kind": "audio",
+                "media_b64": b64_data,
+                "mime": str(row.get("mime", "audio/mp4")),
+            }
+            input_label = f"[audio] {audio_path_raw}"
+        else:
+            text_val = str(row.get("text", "")).strip()
+            if not text_val:
+                skipped += 1
+                continue
+            input_kind = "text"
+            input_payload = {"kind": "text", "text": text_val}
+            input_label = text_val
+
+        resp = client.post(
+            f"{supabase_url.rstrip('/')}/functions/v1/parse",
+            headers={
+                "apikey": anon_key,
+                "Authorization": f"Bearer {jwt}",
+                "Content-Type": "application/json",
+                "Idempotency-Key": str(uuid.uuid4()),
+            },
+            json={
+                "input": input_payload,
+                "hint": row.get("hint", "auto"),
+                "client_time": now_iso,
+                "tz": "Asia/Ho_Chi_Minh",
+            },
+        )
+        if resp.status_code >= 400:
+            raise RuntimeError(
+                f"/functions/v1/parse lỗi cho {sample_id} (HTTP {resp.status_code}): {resp.text}"
+            )
+        payload = resp.json()
+        meta = payload.get("meta") or {}
+        lat = meta.get("latency_ms") or {}
+        request_id = str(payload.get("request_id", ""))
+        prompt_tok, output_tok = (
+            fetch_ai_call_tokens(client, supabase_url, anon_key, jwt, request_id)
+            if request_id
+            else (None, None)
+        )
+
+        records.append(
+            ParseEvalItem(
+                id=sample_id,
+                input_kind=input_kind,
+                input_label=input_label,
+                expected_intent=str(row["expected_intent"]),
+                expected_items=tuple(row.get("expected_items") or ()),
+                tags=tuple(row.get("tags") or ()),
+                actual_intent=str(payload.get("intent", "")),
+                actual_transcript=payload.get("transcript"),
+                actual_items=tuple(payload.get("items") or ()),
+                model=str(meta.get("model", "")),
+                escalated=bool(meta.get("escalated", False)),
+                latency_llm_ms=float(lat.get("llm", 0.0)),
+                latency_embed_ms=float(lat.get("embed", 0.0)),
+                latency_match_ms=float(lat.get("match", 0.0)),
+                latency_total_ms=float(lat.get("total", 0.0)),
+                prompt_tokens=prompt_tok,
+                output_tokens=output_tok,
+            )
+        )
+
+    metrics = compute_parse_metrics(records)
+    return records, metrics, skipped
+
+
 def _fmt_pct(val: float) -> str:
     return f"{val * 100:.1f}%"
 
 
-def render_markdown_report(
+def render_match_report(
     dataset_path: Path,
     mode_results: dict[str, tuple[list[MatchEvalItem], dict[str, Any]]],
     unknown_probes: list[UnknownProbeResult],
@@ -223,7 +349,6 @@ def render_markdown_report(
             f"| {m['mrr']:.4f} | {m['empty_results']} | {m['p50_latency_ms']:.1f} | {m['p95_latency_ms']:.1f} |"
         )
 
-    # Phân rã theo tag
     all_tags = sorted(
         {tag for _, m in mode_results.values() for tag in m["by_tag"].keys()}
     )
@@ -253,15 +378,10 @@ def render_markdown_report(
                     )
             lines.append(f"| `{tag}` | {sample_count} | " + " | ".join(cells) + " |")
 
-    # Phân tích ngắn truy vấn bị hụt ở trgm_only
     if "trgm_only" in mode_results:
         trgm_items, _ = mode_results["trgm_only"]
         trgm_misses = [it for it in trgm_items if not it.top1_hit]
-        lines.extend([
-            "",
-            "## 3. Phân tích các truy vấn hụt ở `trgm_only`",
-            "",
-        ])
+        lines.extend(["", "## 3. Phân tích các truy vấn hụt ở `trgm_only`", ""])
         if not trgm_misses:
             lines.append("Không có truy vấn nào bị hụt Top-1 ở `trgm_only`.")
         else:
@@ -278,15 +398,10 @@ def render_markdown_report(
                     f"| {top_name} | {ts} | {len(it.candidates)} |"
                 )
 
-    # Phân tích miss ở hybrid
     if "hybrid" in mode_results:
         hyb_items, hyb_metrics = mode_results["hybrid"]
         hyb_misses = [it for it in hyb_items if not it.top1_hit]
-        lines.extend([
-            "",
-            "## 4. Phân tích các truy vấn hụt ở `hybrid`",
-            "",
-        ])
+        lines.extend(["", "## 4. Phân tích các truy vấn hụt ở `hybrid`", ""])
         if not hyb_misses:
             lines.append("Không có truy vấn nào bị hụt Top-1 ở `hybrid`! (100% Top-1)")
         else:
@@ -310,12 +425,7 @@ def render_markdown_report(
                     f"| {top_name} | {rk} | {sc} | {ts} | {vd} |"
                 )
 
-        # Thăm dò món lạ & đề xuất ngưỡng T1, T2
-        lines.extend([
-            "",
-            "## 5. Hiệu chỉnh ngưỡng `T1, T2` & Kiểm tra món ngoài DB (`hybrid`)",
-            "",
-        ])
+        lines.extend(["", "## 5. Hiệu chỉnh ngưỡng `T1, T2` & Kiểm tra món ngoài DB (`hybrid`)", ""])
         if unknown_probes:
             lines.extend([
                 "| Truy vấn ngoài DB | Top-1 gần nhất | `score` | `trgm_sim` | `vec_dist` |",
@@ -337,10 +447,64 @@ def render_markdown_report(
             f"- Unknown probe `vec_dist` min / `score` max: `{obs['unknown_vec_min']}` / `{obs['unknown_score_max']}`",
             "",
             "**Đề xuất ngưỡng thực tế cho `/parse`:**",
-            f"- `MATCH_T1 = {rec['T1']}` (tự chọn ứng viên #1 khi `score >= T1`, hoặc `trgm_sim >= 0.55`, hoặc `vec_dist <= {rec['vec_dist_auto']}`)",
-            f"- `MATCH_T2 = {rec['T2']}` (khớp mờ tầng 1 `low_confidence` khi `score >= T2` và `trgm_sim >= 0.30` hoặc `vec_dist <= {rec['vec_dist_fuzzy']}`)",
-            f"- Dưới ngưỡng `MATCH_VEC_DIST_FUZZY = {rec['vec_dist_fuzzy']}` và `trgm_sim < 0.30` → kích hoạt dự phòng tầng 3 (`ai_estimate`).",
+            f"- `MATCH_T1 = {rec['T1']}`",
+            f"- `MATCH_T2 = {rec['T2']}`",
+            f"- `MATCH_VEC_DIST_AUTO = {rec['vec_dist_auto']}` · `MATCH_VEC_DIST_FUZZY = {rec['vec_dist_fuzzy']}`",
         ])
+
+    lines.append("")
+    return "\n".join(lines)
+
+
+def render_parse_report(
+    dataset_path: Path,
+    metrics: dict[str, Any],
+    skipped: int,
+) -> str:
+    now_str = dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    lat = metrics["latency_ms"]
+    cost = metrics["cost"]
+
+    lines: list[str] = [
+        f"# LẠNG — Báo cáo Eval `parse` ({dt.date.today().isoformat()})",
+        "",
+        f"- Thời điểm chạy: `{now_str}`",
+        f"- Dataset: `{dataset_path.name}` ({metrics['total']} mẫu chạy, {skipped} mẫu bỏ qua)",
+        "",
+        "## 1. Chất lượng bóc tách",
+        "",
+        "| Chỉ số | Kết quả |",
+        "|---|---:|",
+        f"| **Intent Accuracy** | **{_fmt_pct(metrics['intent_accuracy'])}** ({metrics.get('intent_hits', 0)}/{metrics['total']}) |",
+        f"| **Item F1** (Precision / Recall) | **{metrics['item_f1']:.4f}** ({metrics['item_precision']:.4f} / {metrics['item_recall']:.4f}) |",
+        f"| **Gram MAE (%)** | **{metrics['gram_mae_pct']:.2f}%** |",
+        f"| **State (Sống/Chín) Accuracy** | **{_fmt_pct(metrics['state_accuracy'])}** |",
+        f"| **Flag Accuracy** (`ai_estimate`…) | `{_fmt_pct(metrics['flag_accuracy']) if metrics['flag_accuracy'] is not None else 'N/A'}` |",
+        f"| **Số lượt nâng cấp `LLM_MODEL_HARD`** | `{metrics['escalated_count']}` |",
+        "",
+        "## 2. Độ trễ & Chi phí ước tính",
+        "",
+        "| Pha xử lý | p50 (ms) | p95 (ms) |",
+        "|---|---:|---:|",
+        f"| `llm` | {lat['llm']['p50']:.1f} | {lat['llm']['p95']:.1f} |",
+        f"| `embed` | {lat['embed']['p50']:.1f} | {lat['embed']['p95']:.1f} |",
+        f"| `match` | {lat['match']['p50']:.1f} | {lat['match']['p95']:.1f} |",
+        f"| **`total`** | **{lat['total']['p50']:.1f}** | **{lat['total']['p95']:.1f}** |",
+        "",
+        f"- Chi phí ước tính trung bình/lần gọi: **\\${cost['mean_usd']:.6f}** (~**{cost['mean_vnd']:.2f} VND**)",
+        f"- Tổng chi phí đợt chạy: `\\${cost['total_usd']:.6f}`",
+        "",
+        "## 3. Chi tiết từng mẫu",
+        "",
+        "| ID | Loại | Khớp món | Item F1 | Gram MAE % | State | Total (ms) | LLM (ms) |",
+        "|---|---|---:|---:|---:|---:|---:|---:|",
+    ]
+
+    for row in metrics["per_sample"]:
+        lines.append(
+            f"| `{row['id']}` | `{row['input_kind']}` | {row['matched']} | {row['item_f1']:.2f} "
+            f"| {row['gram_mae_pct']:.1f}% | {row['state_ok']} | {row['latency_total_ms']:.0f} | {row['latency_llm_ms']:.0f} |"
+        )
 
     lines.append("")
     return "\n".join(lines)
@@ -350,44 +514,39 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Chạy bộ Eval cho LẠNG")
     parser.add_argument(
         "--suite",
-        choices=["match"],
+        choices=["match", "parse"],
         default="match",
-        help="Bộ eval cần chạy (M2 hỗ trợ 'match')",
+        help="Bộ eval cần chạy: match hoặc parse",
     )
     parser.add_argument(
         "--modes",
         default="trgm_only,hybrid",
-        help="Danh sách mode cách nhau bởi dấu phẩy (mặc định: trgm_only,hybrid)",
+        help="(Chỉ cho suite=match) Danh sách mode cách nhau bởi dấu phẩy",
     )
     parser.add_argument(
         "--dataset",
         type=Path,
-        default=DATASETS_DIR / "match_v1.jsonl",
+        default=None,
         help="Đường dẫn file dataset jsonl",
     )
     parser.add_argument(
         "--k",
         type=int,
         default=5,
-        help="Số ứng viên k yêu cầu từ /functions/v1/match (mặc định 5)",
+        help="(suite=match) Số ứng viên k (mặc định 5)",
     )
     parser.add_argument(
         "--output",
         type=Path,
         default=None,
-        help="Đường dẫn file báo cáo markdown (mặc định tools/eval/reports/YYYY-MM-DD.md)",
+        help="Đường dẫn file báo cáo markdown đầu ra",
     )
     parser.add_argument(
         "--skip-unknown-probes",
         action="store_true",
-        help="Bỏ qua bước thăm dò các món ngoài DB",
+        help="(suite=match) Bỏ qua bước thăm dò các món ngoài DB",
     )
     args = parser.parse_args()
-
-    modes = [m.strip() for m in args.modes.split(",") if m.strip()]
-    for m in modes:
-        if m not in ("trgm_only", "hybrid"):
-            raise SystemExit(f"Mode không hợp lệ: {m}")
 
     load_tools_env()
     supabase_url = require_env("SUPABASE_URL")
@@ -395,42 +554,79 @@ def main() -> None:
     eval_email = require_env("EVAL_USER_EMAIL")
     eval_password = require_env("EVAL_USER_PASSWORD")
 
-    dataset = load_match_dataset(args.dataset)
-    print(f"[eval] Đã nạp {len(dataset)} mẫu từ {args.dataset}")
+    if args.suite == "match":
+        modes = [m.strip() for m in args.modes.split(",") if m.strip()]
+        for m in modes:
+            if m not in ("trgm_only", "hybrid"):
+                raise SystemExit(f"Mode không hợp lệ: {m}")
 
-    with httpx.Client(timeout=60.0) as client:
+        dataset_path = args.dataset or (DATASETS_DIR / "match_v1.jsonl")
+        dataset = load_jsonl_dataset(dataset_path, ("id", "query", "expected_food_id"))
+        print(f"[eval:match] Đã nạp {len(dataset)} mẫu từ {dataset_path}")
+
+        with httpx.Client(timeout=60.0) as client:
+            jwt = sign_in_eval_user(client, supabase_url, anon_key, eval_email, eval_password)
+            print(f"[eval:match] Đăng nhập tài khoản test ({eval_email}) thành công.")
+
+            mode_results: dict[str, tuple[list[MatchEvalItem], dict[str, Any]]] = {}
+            for mode in modes:
+                print(f"[eval:match] Đang chạy mode='{mode}' trên {len(dataset)} truy vấn...")
+                items, metrics = run_match_mode(
+                    client, supabase_url, anon_key, jwt, dataset, mode, args.k
+                )
+                mode_results[mode] = (items, metrics)
+                print(
+                    f"  -> {mode:10s} | Top-1: {_fmt_pct(metrics['top1_accuracy']):>6s} "
+                    f"| R@3: {_fmt_pct(metrics['recall_at_k']):>6s} "
+                    f"| MRR: {metrics['mrr']:.4f} "
+                    f"| Empty: {metrics['empty_results']:>2d} "
+                    f"| p50: {metrics['p50_latency_ms']:>5.1f}ms "
+                    f"| p95: {metrics['p95_latency_ms']:>5.1f}ms"
+                )
+
+            unknown_probes: list[UnknownProbeResult] = []
+            if "hybrid" in modes and not args.skip_unknown_probes:
+                print(f"[eval:match] Đang chạy {len(DEFAULT_UNKNOWN_PROBES)} truy vấn thăm dò món ngoài DB...")
+                unknown_probes = run_unknown_probes(
+                    client, supabase_url, anon_key, jwt, args.k
+                )
+
+        report_md = render_match_report(dataset_path, mode_results, unknown_probes)
+        REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+        out_path = args.output or (REPORTS_DIR / f"{dt.date.today().isoformat()}.md")
+        out_path.write_text(report_md, encoding="utf-8")
+        print(f"[eval:match] Đã xuất báo cáo tại: {out_path}")
+        return
+
+    # Suite parse (text hoặc audio)
+    dataset_path = args.dataset or (DATASETS_DIR / "parse_text_v1.jsonl")
+    dataset = load_jsonl_dataset(dataset_path, ("id", "expected_intent", "expected_items"))
+    print(f"[eval:parse] Đã nạp {len(dataset)} mẫu từ {dataset_path}")
+
+    with httpx.Client(timeout=90.0) as client:
         jwt = sign_in_eval_user(client, supabase_url, anon_key, eval_email, eval_password)
-        print(f"[eval] Đăng nhập tài khoản test ({eval_email}) thành công.")
+        print(f"[eval:parse] Đăng nhập tài khoản test ({eval_email}) thành công.")
+        _, metrics, skipped = run_parse_suite(
+            client, supabase_url, anon_key, jwt, dataset
+        )
 
-        mode_results: dict[str, tuple[list[MatchEvalItem], dict[str, Any]]] = {}
-        for mode in modes:
-            print(f"[eval] Đang chạy mode='{mode}' trên {len(dataset)} truy vấn...")
-            items, metrics = run_match_mode(
-                client, supabase_url, anon_key, jwt, dataset, mode, args.k
-            )
-            mode_results[mode] = (items, metrics)
-            print(
-                f"  -> {mode:10s} | Top-1: {_fmt_pct(metrics['top1_accuracy']):>6s} "
-                f"| R@3: {_fmt_pct(metrics['recall_at_k']):>6s} "
-                f"| MRR: {metrics['mrr']:.4f} "
-                f"| Empty: {metrics['empty_results']:>2d} "
-                f"| p50: {metrics['p50_latency_ms']:>5.1f}ms "
-                f"| p95: {metrics['p95_latency_ms']:>5.1f}ms"
-            )
+    lat = metrics["latency_ms"]
+    cost = metrics["cost"]
+    print(
+        f"  -> parse ({metrics['total']} mẫu, bỏ qua {skipped}) "
+        f"| Intent: {_fmt_pct(metrics['intent_accuracy'])} "
+        f"| Item F1: {metrics['item_f1']:.4f} "
+        f"| Gram MAE: {metrics['gram_mae_pct']:.1f}% "
+        f"| State: {_fmt_pct(metrics['state_accuracy'])} "
+        f"| p50 total: {lat['total']['p50']:.0f}ms (llm {lat['llm']['p50']:.0f}ms / embed {lat['embed']['p50']:.0f}ms / match {lat['match']['p50']:.0f}ms) "
+        f"| ~${cost['mean_usd']:.6f}/call"
+    )
 
-        unknown_probes: list[UnknownProbeResult] = []
-        if "hybrid" in modes and not args.skip_unknown_probes:
-            print(f"[eval] Đang chạy {len(DEFAULT_UNKNOWN_PROBES)} truy vấn thăm dò món ngoài DB...")
-            unknown_probes = run_unknown_probes(
-                client, supabase_url, anon_key, jwt, args.k
-            )
-
-    report_md = render_markdown_report(args.dataset, mode_results, unknown_probes)
-
+    report_md = render_parse_report(dataset_path, metrics, skipped)
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
-    out_path = args.output or (REPORTS_DIR / f"{dt.date.today().isoformat()}.md")
+    out_path = args.output or (REPORTS_DIR / f"{dt.date.today().isoformat()}-parse.md")
     out_path.write_text(report_md, encoding="utf-8")
-    print(f"[eval] Đã xuất báo cáo tại: {out_path}")
+    print(f"[eval:parse] Đã xuất báo cáo tại: {out_path}")
 
 
 if __name__ == "__main__":

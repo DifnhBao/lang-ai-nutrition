@@ -6,8 +6,11 @@ import unittest
 
 from eval.metrics import (
     MatchEvalItem,
+    ParseEvalItem,
     UnknownProbeResult,
     compute_match_metrics,
+    compute_parse_metrics,
+    estimate_call_cost_usd,
     percentile,
     suggest_hybrid_thresholds,
 )
@@ -86,6 +89,90 @@ class TestEvalMetrics(unittest.TestCase):
         )
         self.assertGreater(rec["T1"], rec["T2"])
         self.assertLess(rec["vec_dist_auto"], rec["vec_dist_fuzzy"])
+
+    def test_compute_parse_metrics_and_cost(self) -> None:
+        rec1 = ParseEvalItem(
+            id="p1",
+            input_kind="text",
+            input_label="2 bát cơm, 2 lạng ức gà luộc",
+            expected_intent="meal",
+            expected_items=(
+                {"food_name": "Cơm trắng", "state": "cooked", "grams": 360},
+                {"food_name": "Ức gà luộc", "state": "cooked", "grams": 200},
+            ),
+            tags=("standard",),
+            actual_intent="meal",
+            actual_transcript="2 bát cơm, 2 lạng ức gà luộc",
+            actual_items=(
+                {
+                    "raw_name": "cơm trắng",
+                    "grams": 360,
+                    "state": "cooked",
+                    "match": {"food_id": "f1", "candidates": [{"food_id": "f1", "name_vi": "Cơm trắng"}]},
+                    "flags": [],
+                },
+                {
+                    "raw_name": "ức gà luộc",
+                    "grams": 220,
+                    "state": "cooked",
+                    "match": {"food_id": "f2", "candidates": [{"food_id": "f2", "name_vi": "Ức gà luộc"}]},
+                    "flags": [],
+                },
+            ),
+            model="gemini-3.5-flash-lite",
+            escalated=False,
+            latency_llm_ms=1100.0,
+            latency_embed_ms=300.0,
+            latency_match_ms=200.0,
+            latency_total_ms=2100.0,
+            prompt_tokens=1000,
+            output_tokens=200,
+        )
+        rec2 = ParseEvalItem(
+            id="p2",
+            input_kind="audio",
+            input_label="[audio] pa12.m4a",
+            expected_intent="meal",
+            expected_items=(
+                {"food_name": "thịt đà điểu nướng", "state": "cooked", "grams": 150, "expect_flag": "ai_estimate"},
+            ),
+            tags=("unknown",),
+            actual_intent="meal",
+            actual_transcript="ăn 150g thịt đà điểu nướng",
+            actual_items=(
+                {
+                    "raw_name": "thịt đà điểu nướng",
+                    "grams": 150,
+                    "state": "cooked",
+                    "match": {"candidates": []},
+                    "flags": ["ai_estimate"],
+                },
+            ),
+            model="gemini-3.5-flash-lite",
+            escalated=False,
+            latency_llm_ms=1300.0,
+            latency_embed_ms=320.0,
+            latency_match_ms=180.0,
+            latency_total_ms=2300.0,
+            prompt_tokens=1200,
+            output_tokens=150,
+        )
+
+        m = compute_parse_metrics([rec1, rec2])
+        self.assertEqual(m["total"], 2)
+        self.assertAlmostEqual(m["intent_accuracy"], 1.0)
+        self.assertAlmostEqual(m["item_f1"], 1.0)
+        # Errors: 0%, 10%, 0% -> mean = 3.33%
+        self.assertAlmostEqual(m["gram_mae_pct"], 3.33, places=2)
+        self.assertAlmostEqual(m["state_accuracy"], 1.0)
+        self.assertAlmostEqual(m["flag_accuracy"], 1.0)
+        self.assertAlmostEqual(m["latency_ms"]["total"]["p50"], 2200.0)
+        self.assertGreater(m["cost"]["mean_usd"], 0.0)
+        self.assertAlmostEqual(
+            estimate_call_cost_usd("gemini-3.5-flash-lite", 1_000_000, 1_000_000),
+            0.375,
+            places=5,
+        )
 
 
 if __name__ == "__main__":
