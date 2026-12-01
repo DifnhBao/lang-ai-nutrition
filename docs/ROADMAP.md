@@ -6,7 +6,7 @@
 ## Quy ước chung cho mọi mốc
 - **Định nghĩa “xong” một mốc:** `npx tsc --noEmit` pass (app + functions), `npm run sync:check` pass, có unit test cho logic thuần (và mẫu eval mới khi đổi prompt/luồng), và **chạy kiểm thử thật trên S23 FE** theo checklist của mốc đó.
 - **Chiến lược dữ liệu cuốn chiếu:** M1 khởi tạo gọn **50–80 thực phẩm** bạn ăn thật; M2 khởi tạo **~30–40 mẫu eval** cốt lõi; bồi đắp dần qua các mốc M3–M7 hướng tới 200–300 món và ~140 mẫu eval.
-- **Mốc hiện tại:** `M5 — Ảnh ①: Chụp nhãn dinh dưỡng / bao bì → Món riêng` (đã hoàn thành M1, M2, M3 & M4 trên S23 FE).
+- **Mốc hiện tại:** `M6 — Ảnh ②: Tem cân & Hóa đơn (Bách Hóa Xanh, Maxidi) + Tủ đồ` (đã hoàn thành M1, M2, M3, M4 & M5 trên S23 FE).
 
 ```mermaid
 flowchart LR
@@ -172,10 +172,10 @@ flowchart LR
 - `tools/eval/datasets/parse_label_v1.jsonl`
 
 ### Tiêu chí kiểm tra trên S23 FE & kỹ thuật
-- [ ] Chụp nhãn 1 hộp whey / hộp sữa trên S23 FE → đọc đúng kcal, protein, carb, fat và khẩu phần in trên nhãn.
-- [ ] Thử đổi giữa `trên 100g` và `trên 1 khẩu phần` → số quy đổi `/100g` cập nhật chính xác.
-- [ ] Lưu thành món riêng (`source = 'label'`) → món xuất hiện ngay trong **Ăn lại 1 chạm** và có thể ghi 1 muỗng bằng 1 chạm.
-- [ ] Kiểm tra log: kích thước ảnh gửi lên ≤ 1024px; không có file ảnh nào bị tự lưu vào Storage.
+- [x] Chụp nhãn 1 hộp whey / hộp sữa trên S23 FE → đọc đúng kcal, protein, carb, fat và khẩu phần in trên nhãn.
+- [x] Thử đổi giữa `trên 100g` và `trên 1 khẩu phần` → số quy đổi `/100g` cập nhật chính xác.
+- [x] Lưu thành món riêng (`source = 'label'`) → món xuất hiện ngay trong **Ăn lại 1 chạm** và có thể ghi 1 muỗng bằng 1 chạm.
+- [x] Kiểm tra log: kích thước ảnh gửi lên ≤ 1024px; không có file ảnh nào bị tự lưu vào Storage.
 
 ---
 

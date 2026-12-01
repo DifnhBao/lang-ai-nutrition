@@ -283,7 +283,7 @@ def estimate_call_cost_usd(
 @dataclass(frozen=True)
 class ParseEvalItem:
     id: str
-    input_kind: str  # 'text' | 'audio' | 'image_label'
+    input_kind: str  # 'text' | 'audio' | 'image_label' | 'image_receipt'
     input_label: str
     expected_intent: str
     expected_items: tuple[Mapping[str, Any], ...]
@@ -301,6 +301,8 @@ class ParseEvalItem:
     output_tokens: int | None = None
     expected_label: Mapping[str, Any] | None = None
     actual_label: Mapping[str, Any] | None = None
+    expected_store: str | None = None
+    actual_store: str | None = None
 
 
 def _label_to_per_100g(label: Mapping[str, Any]) -> dict[str, float] | None:
@@ -341,13 +343,33 @@ def _label_to_per_100g(label: Mapping[str, Any]) -> dict[str, float] | None:
     return None
 
 
+def _name_similarity(cand_norm: str, exp_norm: str) -> float:
+    if not cand_norm or not exp_norm:
+        return 0.0
+    if cand_norm == exp_norm:
+        return 1.0
+    if exp_norm in cand_norm or cand_norm in exp_norm:
+        return 0.85
+    cand_tokens = set(cand_norm.split())
+    exp_tokens = set(exp_norm.split())
+    if exp_tokens and cand_tokens:
+        return len(exp_tokens & cand_tokens) / len(exp_tokens | cand_tokens)
+    return 0.0
+
+
 def _item_match_similarity(
     pred_item: Mapping[str, Any],
     exp_item: Mapping[str, Any],
 ) -> float:
     """Chấm điểm khớp giữa 1 món dự đoán và 1 món kỳ vọng (0..1)."""
-    exp_name = vn_norm(str(exp_item.get("food_name", "")))
-    if not exp_name:
+    exp_names: list[str] = []
+    if exp_item.get("food_name"):
+        exp_names.append(vn_norm(str(exp_item["food_name"])))
+    if exp_item.get("raw_label"):
+        raw_norm = vn_norm(str(exp_item["raw_label"]))
+        if raw_norm and raw_norm not in exp_names:
+            exp_names.append(raw_norm)
+    if not exp_names:
         return 0.0
 
     pred_candidates: list[str] = []
@@ -362,20 +384,42 @@ def _item_match_similarity(
         pred_candidates.append(vn_norm(str(pred_item["raw_name"])))
 
     best = 0.0
-    exp_tokens = set(exp_name.split())
-    for cand_norm in pred_candidates:
-        if not cand_norm:
-            continue
-        if cand_norm == exp_name:
-            return 1.0
-        if exp_name in cand_norm or cand_norm in exp_name:
-            best = max(best, 0.85)
-            continue
-        cand_tokens = set(cand_norm.split())
-        if exp_tokens and cand_tokens:
-            overlap = len(exp_tokens & cand_tokens) / len(exp_tokens | cand_tokens)
-            best = max(best, overlap)
+    for exp_name in exp_names:
+        for cand_norm in pred_candidates:
+            sim = _name_similarity(cand_norm, exp_name)
+            if sim == 1.0:
+                return 1.0
+            best = max(best, sim)
     return best
+
+
+def _item_db_top1_hit(
+    pred_item: Mapping[str, Any],
+    exp_item: Mapping[str, Any],
+) -> bool:
+    """Kiểm tra ứng viên hạng #1 (match.food_id) có khớp thực phẩm kỳ vọng trong DB hay không."""
+    match_obj = pred_item.get("match") or {}
+    selected_id = match_obj.get("food_id")
+    if not selected_id:
+        return False
+
+    exp_food_id = exp_item.get("expected_food_id")
+    if exp_food_id:
+        return str(selected_id) == str(exp_food_id)
+
+    exp_name = vn_norm(str(exp_item.get("food_name", "")))
+    if not exp_name:
+        return False
+
+    cands = match_obj.get("candidates") or []
+    selected_name = ""
+    for c in cands:
+        if c.get("food_id") == selected_id and c.get("name_vi"):
+            selected_name = vn_norm(str(c["name_vi"]))
+            break
+    if not selected_name:
+        return False
+    return _name_similarity(selected_name, exp_name) >= 0.5
 
 
 def _pair_parse_items(
@@ -417,6 +461,7 @@ def compute_parse_metrics(records: Sequence[ParseEvalItem]) -> dict[str, Any]:
             "state_accuracy": 0.0,
             "flag_accuracy": None,
             "label_metrics": None,
+            "receipt_metrics": None,
             "escalated_count": 0,
             "latency_ms": {
                 "llm": {"p50": 0.0, "p95": 0.0},
@@ -454,6 +499,12 @@ def compute_parse_metrics(records: Sequence[ParseEvalItem]) -> dict[str, Any]:
     label_carb_errs_g: list[float] = []
     label_fat_errs_g: list[float] = []
 
+    receipt_total = 0
+    receipt_store_total = 0
+    receipt_store_hits = 0
+    receipt_match_top1_hits = 0
+    receipt_match_top1_total = 0
+
     lat_llm: list[float] = []
     lat_embed: list[float] = []
     lat_match: list[float] = []
@@ -485,6 +536,7 @@ def compute_parse_metrics(records: Sequence[ParseEvalItem]) -> dict[str, Any]:
 
         sample_gram_errs: list[float] = []
         sample_state_ok = 0
+        sample_match_top1_hits = 0
         for p_item, e_item in pairs:
             exp_g = float(e_item.get("grams", 0))
             pred_g = float(p_item.get("grams", 0))
@@ -504,6 +556,9 @@ def compute_parse_metrics(records: Sequence[ParseEvalItem]) -> dict[str, Any]:
                 flag_total += 1
                 if exp_flag in (p_item.get("flags") or []):
                     flag_hits += 1
+
+            if _item_db_top1_hit(p_item, e_item):
+                sample_match_top1_hits += 1
 
         s_prec = s_tp / s_pred if s_pred > 0 else 0.0
         s_rec = s_tp / s_exp if s_exp > 0 else 0.0
@@ -525,6 +580,27 @@ def compute_parse_metrics(records: Sequence[ParseEvalItem]) -> dict[str, Any]:
             "latency_llm_ms": round(rec.latency_llm_ms, 0),
             "cost_usd": call_cost,
         }
+
+        is_receipt_rec = (
+            rec.input_kind == "image_receipt" or rec.expected_store is not None
+        )
+        if is_receipt_rec:
+            receipt_total += 1
+            receipt_match_top1_hits += sample_match_top1_hits
+            receipt_match_top1_total += s_exp
+            store_ok: bool | None = None
+            if rec.expected_store is not None:
+                receipt_store_total += 1
+                store_ok = (rec.actual_store or "") == rec.expected_store
+                if store_ok:
+                    receipt_store_hits += 1
+            sample_row["expected_store"] = rec.expected_store
+            sample_row["actual_store"] = rec.actual_store
+            sample_row["store_ok"] = store_ok
+            sample_row["match_top1"] = f"{sample_match_top1_hits}/{s_exp}"
+            sample_row["match_top1_rate"] = (
+                round(sample_match_top1_hits / s_exp, 4) if s_exp > 0 else 0.0
+            )
 
         if rec.expected_label is not None:
             label_total += 1
@@ -641,6 +717,24 @@ def compute_parse_metrics(records: Sequence[ParseEvalItem]) -> dict[str, Any]:
             else None,
         }
 
+    receipt_metrics: dict[str, Any] | None = None
+    if receipt_total > 0:
+        receipt_metrics = {
+            "total": receipt_total,
+            "store_total": receipt_store_total,
+            "store_hits": receipt_store_hits,
+            "store_accuracy": round(receipt_store_hits / receipt_store_total, 4)
+            if receipt_store_total > 0
+            else None,
+            "match_top1_hits": receipt_match_top1_hits,
+            "match_top1_total": receipt_match_top1_total,
+            "match_top1_accuracy": round(
+                receipt_match_top1_hits / receipt_match_top1_total, 4
+            )
+            if receipt_match_top1_total > 0
+            else 0.0,
+        }
+
     precision = tp / total_pred if total_pred > 0 else 0.0
     recall = tp / total_exp if total_exp > 0 else 0.0
     f1 = (2 * precision * recall / (precision + recall)) if (precision + recall) > 0 else 0.0
@@ -662,6 +756,7 @@ def compute_parse_metrics(records: Sequence[ParseEvalItem]) -> dict[str, Any]:
         "state_accuracy": round(state_hits / state_total, 4) if state_total > 0 else 0.0,
         "flag_accuracy": round(flag_hits / flag_total, 4) if flag_total > 0 else None,
         "label_metrics": label_metrics,
+        "receipt_metrics": receipt_metrics,
         "escalated_count": escalated_count,
         "latency_ms": {
             "llm": {

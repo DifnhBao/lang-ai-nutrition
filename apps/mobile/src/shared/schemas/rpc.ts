@@ -88,7 +88,7 @@ export const CommitPantryItemInputSchema = z.object({
   food_id: z.string().uuid(),
   raw_label: z.string().nullable().optional(),
   purchased_grams: z.number().positive().nullable().optional(),
-  purchased_at: z.string().optional(),
+  purchased_at: z.string().nullable().optional(),
   learn_receipt_alias: z.boolean().default(false),
 });
 export type CommitPantryItemInput = z.infer<typeof CommitPantryItemInputSchema>;
@@ -98,6 +98,14 @@ export const CommitPantryPayloadSchema = z.object({
   p_items: z.array(CommitPantryItemInputSchema).min(1),
 });
 export type CommitPantryPayload = z.infer<typeof CommitPantryPayloadSchema>;
+
+export const CommitPantryResultSchema = z.object({
+  inserted_count: z.number().int().nonnegative(),
+  deduplicated_count: z.number().int().nonnegative(),
+  aliases_learned: z.number().int().nonnegative(),
+  pantry_item_ids: z.array(z.string().uuid()).optional(),
+});
+export type CommitPantryResult = z.infer<typeof CommitPantryResultSchema>;
 
 export const CommitCustomFoodInputSchema = z.object({
   name_vi: z.string().min(1),

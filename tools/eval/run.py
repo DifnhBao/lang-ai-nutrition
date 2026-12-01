@@ -1,10 +1,11 @@
-r"""Eval runner cho LẠNG (hỗ trợ --suite match và --suite parse cho text/audio/image_label).
+r"""Eval runner cho LẠNG (hỗ trợ --suite match và --suite parse cho text/audio/image_label/image_receipt).
 
 Chạy từ thư mục tools/:
   .\.venv\Scripts\python -m eval.run --suite match --modes trgm_only,hybrid
   .\.venv\Scripts\python -m eval.run --suite parse --dataset eval/datasets/parse_text_v1.jsonl
   .\.venv\Scripts\python -m eval.run --suite parse --dataset eval/datasets/parse_audio_v1.jsonl
   .\.venv\Scripts\python -m eval.run --suite parse --dataset eval/datasets/parse_label_v1.jsonl
+  .\.venv\Scripts\python -m eval.run --suite parse --dataset eval/datasets/parse_receipt_v1.jsonl
 """
 
 from __future__ import annotations
@@ -273,31 +274,38 @@ def run_parse_suite(
         sample_id = str(row["id"])
         image_path_raw = row.get("image_path")
         audio_path_raw = row.get("audio_path")
+        sample_kind = str(row.get("sample_kind") or "")
+        row_hint = str(row.get("hint") or "")
         default_hint = "auto"
 
-        if image_path_raw or row.get("sample_kind") == "image_label":
+        is_receipt_sample = sample_kind == "image_receipt" or row_hint == "receipt"
+        is_image_sample = bool(image_path_raw) or sample_kind in (
+            "image_label",
+            "image_receipt",
+        )
+
+        if is_image_sample:
             if not image_path_raw:
                 print(f"  [bỏ qua] {sample_id}: thiếu trường image_path")
                 skipped += 1
                 continue
             image_file = EVAL_DIR / str(image_path_raw)
             if not image_file.exists():
-                print(
-                    f"  [bỏ qua] {sample_id}: chưa có ảnh nhãn tại {image_file}"
-                )
+                kind_label = "ảnh hóa đơn/tem cân" if is_receipt_sample else "ảnh nhãn"
+                print(f"  [bỏ qua] {sample_id}: chưa có {kind_label} tại {image_file}")
                 skipped += 1
                 continue
             b64_data, mime = prepare_image_base64(image_file)
             if row.get("mime") and mime != "image/jpeg":
                 mime = str(row["mime"])
-            input_kind = "image_label"
-            default_hint = "label"
+            input_kind = "image_receipt" if is_receipt_sample else "image_label"
+            default_hint = "receipt" if is_receipt_sample else "label"
             input_payload: dict[str, Any] = {
                 "kind": "image",
                 "media_b64": b64_data,
                 "mime": mime,
             }
-            input_label = f"[image_label] {image_path_raw}"
+            input_label = f"[{input_kind}] {image_path_raw}"
         elif audio_path_raw:
             audio_file = EVAL_DIR / str(audio_path_raw)
             if not audio_file.exists():
@@ -409,6 +417,8 @@ def run_parse_suite(
                 output_tokens=output_tok,
                 expected_label=row.get("expected_label"),
                 actual_label=payload.get("label"),
+                expected_store=row.get("expected_store"),
+                actual_store=payload.get("store_detected"),
             )
         )
 
@@ -562,7 +572,9 @@ def render_parse_report(
     lat = metrics["latency_ms"]
     cost = metrics["cost"]
     lm = metrics.get("label_metrics")
+    rm = metrics.get("receipt_metrics")
     is_pure_label = lm is not None and lm["total"] == metrics["total"]
+    is_pure_receipt = rm is not None and rm["total"] == metrics["total"]
 
     lines: list[str] = [
         f"# LẠNG — Báo cáo Eval `parse` ({dt.date.today().isoformat()})",
@@ -576,6 +588,17 @@ def render_parse_report(
         "|---|---:|",
         f"| **Intent Accuracy** | **{_fmt_pct(metrics['intent_accuracy'])}** ({metrics.get('intent_hits', 0)}/{metrics['total']}) |",
     ]
+
+    if rm is not None:
+        store_str = (
+            f"**{_fmt_pct(rm['store_accuracy'])}** ({rm['store_hits']}/{rm['store_total']})"
+            if rm["store_accuracy"] is not None
+            else "N/A"
+        )
+        lines.extend([
+            f"| **Store Accuracy** (`bhx`/`maxidi`/`other`) | {store_str} |",
+            f"| **Receipt Match Top-1** | **{_fmt_pct(rm['match_top1_accuracy'])}** ({rm['match_top1_hits']}/{rm['match_top1_total']}) |",
+        ])
 
     if lm is not None:
         kcal_abs = f"{lm['kcal_mae_abs']:.2f} kcal" if lm["kcal_mae_abs"] is not None else "N/A"
@@ -639,6 +662,21 @@ def render_parse_report(
             )
             lines.append(
                 f"| `{row['id']}` | {basis_str} | {kcal_str} | {macro_str} "
+                f"| {row['latency_total_ms']:.0f} | {row['latency_llm_ms']:.0f} |"
+            )
+    elif is_pure_receipt:
+        lines.extend([
+            "| ID | Store | Khớp món | Match Top-1 | Item F1 | Gram MAE % | State | Total (ms) | LLM (ms) |",
+            "|---|---|---:|---:|---:|---:|---:|---:|---:|",
+        ])
+        for row in metrics["per_sample"]:
+            store_status = (
+                "OK" if row.get("store_ok") is True else ("ERR" if row.get("store_ok") is False else "-")
+            )
+            store_str = f"{store_status} (`{row.get('actual_store') or 'none'}`)"
+            lines.append(
+                f"| `{row['id']}` | {store_str} | {row['matched']} | {row.get('match_top1', '-')} "
+                f"| {row['item_f1']:.2f} | {row['gram_mae_pct']:.1f}% | {row['state_ok']} "
                 f"| {row['latency_total_ms']:.0f} | {row['latency_llm_ms']:.0f} |"
             )
     else:
@@ -759,6 +797,7 @@ def main() -> None:
     lat = metrics["latency_ms"]
     cost = metrics["cost"]
     lm = metrics.get("label_metrics")
+    rm = metrics.get("receipt_metrics")
     if lm is not None and lm["total"] == metrics["total"]:
         kcal_mae = f"{lm['kcal_mae_abs']:.1f}kcal ({lm['kcal_mae_pct']:.1f}%)" if lm["kcal_mae_abs"] is not None else "N/A"
         macro_mae = (
@@ -773,6 +812,20 @@ def main() -> None:
             f"| kcal MAE: {kcal_mae} "
             f"| Macro MAE: {macro_mae} "
             f"| p50 total: {lat['total']['p50']:.0f}ms (llm {lat['llm']['p50']:.0f}ms) "
+            f"| ~${cost['mean_usd']:.6f}/call"
+        )
+    elif rm is not None and rm["total"] == metrics["total"]:
+        store_acc = (
+            _fmt_pct(rm["store_accuracy"]) if rm["store_accuracy"] is not None else "N/A"
+        )
+        print(
+            f"  -> parse:receipt ({metrics['total']} mẫu, bỏ qua {skipped}) "
+            f"| Store: {store_acc} "
+            f"| Intent: {_fmt_pct(metrics['intent_accuracy'])} "
+            f"| Item F1: {metrics['item_f1']:.4f} "
+            f"| Gram MAE: {metrics['gram_mae_pct']:.1f}% "
+            f"| Match Top-1: {_fmt_pct(rm['match_top1_accuracy'])} "
+            f"| p50 total: {lat['total']['p50']:.0f}ms (llm {lat['llm']['p50']:.0f}ms / embed {lat['embed']['p50']:.0f}ms / match {lat['match']['p50']:.0f}ms) "
             f"| ~${cost['mean_usd']:.6f}/call"
         )
     else:
