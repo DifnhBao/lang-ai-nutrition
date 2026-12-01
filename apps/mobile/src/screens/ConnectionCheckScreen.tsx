@@ -17,6 +17,7 @@ import type { Food } from '../shared/schemas/domain';
 interface ConnectionCheckScreenProps {
   userEmail: string;
   onBack?: () => void;
+  onOpenDesignPreview?: () => void;
 }
 
 type FoodRow = Pick<
@@ -39,7 +40,11 @@ interface MatchRow {
   trgm_sim: number;
 }
 
-export function ConnectionCheckScreen({ userEmail, onBack }: ConnectionCheckScreenProps) {
+export function ConnectionCheckScreen({
+  userEmail,
+  onBack,
+  onOpenDesignPreview,
+}: ConnectionCheckScreenProps) {
   const [foods, setFoods] = useState<FoodRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -125,6 +130,11 @@ export function ConnectionCheckScreen({ userEmail, onBack }: ConnectionCheckScre
         <Text style={styles.statusLine}>
           • Shared units check: "lạng rưỡi" = {sharedCheck?.grams ?? '?'}g
         </Text>
+        {__DEV__ && onOpenDesignPreview ? (
+          <Pressable style={styles.previewBtn} onPress={onOpenDesignPreview}>
+            <Text style={styles.previewBtnText}>Xem Prototype UI V2 (Phase 1) ›</Text>
+          </Pressable>
+        ) : null}
       </View>
 
       <View style={styles.searchRow}>
@@ -285,6 +295,19 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: '#065F46',
     fontWeight: '600',
+  },
+  previewBtn: {
+    marginTop: 6,
+    backgroundColor: '#214E39',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  previewBtnText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
   },
   searchRow: {
     flexDirection: 'row',

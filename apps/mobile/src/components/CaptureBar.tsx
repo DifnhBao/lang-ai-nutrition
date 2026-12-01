@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Keyboard,
@@ -8,311 +8,428 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { formatRecordingClock, MAX_RECORDING_SECONDS } from '../lib/audio';
-import { CARD_SHADOW, COLORS, RADII, TABULAR_NUMS } from '../theme/tokens';
 import {
-  VoiceHoldButton,
-  type VoiceRecordingUiState,
-} from './VoiceHoldButton';
+  BORDER_WIDTH,
+  COLORS,
+  RADII,
+  SHADOWS,
+  SPACE,
+  TOUCH_TARGET,
+} from '../theme/tokens';
+import { FONT_SCALE_CAPS } from '../theme/typography';
+import { AppIcon } from './illustrations';
+import { VoiceHoldButton } from './VoiceHoldButton';
 
 interface CaptureBarProps {
   loading: boolean;
+  /** true khi phiên ghi âm / xử lý giọng nói đang mở -> chặn khởi tạo recorder thứ 2 */
+  voiceActive?: boolean;
+  /** Tăng số này để mở thẳng chế độ nhập chữ (giữ nguyên draft) từ VoiceRecordingSheet */
+  openTextSignal?: number;
   onSubmitText: (text: string) => Promise<boolean>;
-  onVoiceCaptured: (result: { uri: string; durationMs: number }) => void;
-  onVoiceShortTap: () => void;
-  onVoiceError: (message: string) => void;
+  onStartVoice: () => void;
   onOpenCamera: () => void;
 }
 
-/** Biểu tượng máy ảnh tối giản vẽ bằng View thuần RN */
-function CameraGlyph() {
-  return (
-    <View style={styles.camWrap}>
-      <View style={styles.camBump} />
-      <View style={styles.camBody}>
-        <View style={styles.camLens} />
-      </View>
-    </View>
-  );
-}
-
 /**
- * Thanh nhập liệu đa phương thức neo vùng ngón cái (đáy màn hình Hôm nay):
- * - Nút Camera (44×44px) chụp nhãn dinh dưỡng
- * - Gõ chữ tự nhiên -> nút gửi tròn `↑`
- * - Để trống -> bấm 1 lần nút Micro để bắt đầu nói, bấm lại nút Dừng (■) để kết thúc & gửi
+ * Thanh nhập liệu đa phương thức chuẩn V2 neo ngay trên Bottom Navigation (Quyết định D03):
+ * - Giữ nguyên vỏ pill Forest Green đã nghiệm thu ở Phase 3:
+ *   [Mic | Ghi bữa ăn — Nói hoặc nhập món ăn...] [Camera 44×44] [Keyboard 44×44]
+ * - Chạm vùng Mic / Ghi bữa ăn -> mở VoiceRecordingSheet (1 bộ điều khiển ghi âm duy nhất tại HomeScreen).
+ * - Chế độ nhập chữ: bảo toàn draft khi đóng, mở Camera, chuyển sang giọng nói hoặc gửi lỗi;
+ *   chỉ xóa draft khi gửi trả về thành công (`true`). Không cộng lặp padding bàn phím.
  */
 export function CaptureBar({
   loading,
+  voiceActive = false,
+  openTextSignal = 0,
   onSubmitText,
-  onVoiceCaptured,
-  onVoiceShortTap,
-  onVoiceError,
+  onStartVoice,
   onOpenCamera,
 }: CaptureBarProps) {
   const [text, setText] = useState('');
-  const [cancelSignal, setCancelSignal] = useState(0);
-  const [voiceState, setVoiceState] = useState<VoiceRecordingUiState>({
-    isRecording: false,
-    elapsedMs: 0,
-  });
+  const [isTextMode, setIsTextMode] = useState(false);
 
-  const hasText = text.trim().length > 0;
-  const canSendText = hasText && !loading;
+  const inputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
+  const lastOpenTextSignalRef = useRef(openTextSignal);
+
+  const trimmedText = text.trim();
+  const hasText = trimmedText.length > 0;
+  const isLocked = loading || voiceActive;
+  const canSendText = hasText && !isLocked;
+
+  // Khi người dùng bấm "Hoặc nhập bằng văn bản" trong VoiceRecordingSheet -> mở ô gõ giữ nguyên draft
+  useEffect(() => {
+    if (openTextSignal !== lastOpenTextSignalRef.current && !isLocked) {
+      lastOpenTextSignalRef.current = openTextSignal;
+      setIsTextMode(true);
+    }
+  }, [openTextSignal, isLocked]);
+
+  useEffect(() => {
+    if (!isTextMode) return;
+    const timer = setTimeout(() => {
+      inputRef.current?.focus();
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [isTextMode]);
+
+  const handleOpenTextMode = () => {
+    if (isLocked) return;
+    setIsTextMode(true);
+  };
+
+  const handleCloseTextMode = () => {
+    Keyboard.dismiss();
+    // Bảo toàn draft trong state `text` để không mất nội dung khi người dùng quay lại
+    setIsTextMode(false);
+  };
+
+  const handleStartVoicePress = () => {
+    if (isLocked) return;
+    Keyboard.dismiss();
+    setIsTextMode(false);
+    onStartVoice();
+  };
+
+  const handleOpenCameraPress = () => {
+    if (isLocked) return;
+    Keyboard.dismiss();
+    onOpenCamera();
+  };
 
   const handleSend = async () => {
-    const trimmed = text.trim();
-    if (!trimmed || loading) return;
+    if (!trimmedText || isLocked) return;
     Keyboard.dismiss();
-    const ok = await onSubmitText(trimmed);
+    const ok = await onSubmitText(trimmedText);
     if (ok) {
       setText('');
+      setIsTextMode(false);
     }
   };
 
+  const pillSubtitle = voiceActive
+    ? 'Đang ghi bữa ăn...'
+    : loading
+      ? 'Đang phân tích bữa ăn...'
+      : hasText
+        ? `Nháp: ${trimmedText}`
+        : 'Nói hoặc nhập món ăn...';
+
   return (
     <View style={styles.container}>
-      <View
-        style={[
-          styles.composer,
-          voiceState.isRecording && styles.composerRecording,
-        ]}
-      >
-        {voiceState.isRecording ? (
-          <View style={styles.recordingStrip}>
-            <View style={styles.recordingLeft}>
-              <View style={styles.recDot} />
-              <Text style={[styles.recTimer, TABULAR_NUMS]}>
-                {formatRecordingClock(voiceState.elapsedMs)} / 00:{MAX_RECORDING_SECONDS}
-              </Text>
-            </View>
-
-            <Text style={styles.recHint} numberOfLines={1}>
-              Đang nghe...
-            </Text>
-
-            <Pressable
-              style={styles.cancelPill}
-              onPress={() => setCancelSignal((n) => n + 1)}
-            >
-              <Text style={styles.cancelPillText}>Hủy</Text>
-            </Pressable>
-          </View>
-        ) : (
-          <>
-            <Pressable
-              style={({ pressed }) => [
-                styles.cameraBtn,
-                pressed && !loading && styles.cameraBtnPressed,
-                loading && styles.cameraBtnDisabled,
-              ]}
-              disabled={loading}
-              onPress={() => {
-                Keyboard.dismiss();
-                onOpenCamera();
-              }}
-              accessibilityLabel="Chụp ảnh nhãn dinh dưỡng"
-              accessibilityRole="button"
-            >
-              <CameraGlyph />
-            </Pressable>
-
-            <TextInput
-              style={styles.input}
-              placeholder="Hôm nay bạn ăn gì?"
-              placeholderTextColor={COLORS.inkSubtle}
-              value={text}
-              onChangeText={setText}
-              multiline
-              maxLength={400}
-              editable={!loading}
-              returnKeyType="send"
-              blurOnSubmit
-              onSubmitEditing={() => void handleSend()}
-            />
-          </>
-        )}
-
-        {hasText && !voiceState.isRecording ? (
+      {isTextMode && !voiceActive ? (
+        <View style={styles.textComposer}>
           <Pressable
             style={({ pressed }) => [
-              styles.sendCircle,
-              !canSendText && styles.sendCircleDisabled,
-              pressed && canSendText && styles.sendCirclePressed,
+              styles.textIconBtn,
+              pressed && styles.textIconBtnPressed,
             ]}
-            disabled={!canSendText}
-            onPress={() => void handleSend()}
-            accessibilityLabel="Gửi phân tích bữa ăn"
+            onPress={handleCloseTextMode}
+            accessibilityRole="button"
+            accessibilityLabel="Thu gọn ô nhập chữ, giữ lại bản nháp"
           >
-            {loading ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
-            ) : (
-              <Text style={styles.sendArrow}>↑</Text>
-            )}
+            <AppIcon name="close" size={18} color={COLORS.inkSecondary} />
           </Pressable>
-        ) : (
-          <VoiceHoldButton
-            disabled={loading}
-            isRecording={voiceState.isRecording}
-            cancelSignal={cancelSignal}
-            onRecordingStateChange={setVoiceState}
-            onVoiceCaptured={onVoiceCaptured}
-            onShortTap={onVoiceShortTap}
-            onError={onVoiceError}
+
+          <Pressable
+            style={({ pressed }) => [
+              styles.textIconBtn,
+              pressed && !isLocked && styles.textIconBtnPressed,
+              isLocked && styles.btnDisabled,
+            ]}
+            disabled={isLocked}
+            onPress={handleOpenCameraPress}
+            accessibilityRole="button"
+            accessibilityLabel="Chụp ảnh nhãn dinh dưỡng"
+          >
+            <AppIcon name="camera" size={20} color={COLORS.inkSecondary} />
+          </Pressable>
+
+          <TextInput
+            ref={inputRef}
+            style={styles.input}
+            placeholder="Hôm nay bạn ăn gì?"
+            placeholderTextColor={COLORS.inkSubtle}
+            value={text}
+            onChangeText={setText}
+            multiline
+            maxLength={400}
+            editable={!isLocked}
+            returnKeyType="send"
+            blurOnSubmit
+            onSubmitEditing={() => void handleSend()}
+            maxFontSizeMultiplier={FONT_SCALE_CAPS.body}
           />
-        )}
-      </View>
+
+          {hasText ? (
+            <Pressable
+              style={({ pressed }) => [
+                styles.sendCircle,
+                !canSendText && styles.sendCircleDisabled,
+                pressed && canSendText && styles.sendCirclePressed,
+              ]}
+              disabled={!canSendText}
+              onPress={() => void handleSend()}
+              accessibilityRole="button"
+              accessibilityLabel="Gửi phân tích bữa ăn"
+            >
+              {loading ? (
+                <ActivityIndicator size="small" color={COLORS.inkOnForest} />
+              ) : (
+                <Text style={styles.sendArrow} allowFontScaling={false}>
+                  ↑
+                </Text>
+              )}
+            </Pressable>
+          ) : (
+            <Pressable
+              style={({ pressed }) => [
+                styles.backToVoiceBtn,
+                pressed && !isLocked && styles.textIconBtnPressed,
+                isLocked && styles.btnDisabled,
+              ]}
+              disabled={isLocked}
+              onPress={handleStartVoicePress}
+              accessibilityRole="button"
+              accessibilityLabel="Chuyển sang ghi âm bằng giọng nói"
+            >
+              <AppIcon name="mic" size={20} color={COLORS.forest} />
+            </Pressable>
+          )}
+        </View>
+      ) : (
+        <View
+          style={[
+            styles.pill,
+            isLocked && styles.pillLoading,
+          ]}
+        >
+          <VoiceHoldButton
+            variant="pill"
+            disabled={isLocked}
+            onPress={handleStartVoicePress}
+            accessibilityLabel="Ghi bữa ăn bằng giọng nói"
+            style={styles.voiceIdleSlot}
+          >
+            <View style={styles.idleTriggerRow}>
+              <View style={styles.micBadge}>
+                {loading ? (
+                  <ActivityIndicator size="small" color={COLORS.inkOnForest} />
+                ) : (
+                  <AppIcon name="mic" size={20} color={COLORS.inkOnForest} />
+                )}
+              </View>
+
+              <View style={styles.idleCopyCol}>
+                <Text
+                  style={styles.idleTitle}
+                  numberOfLines={1}
+                  maxFontSizeMultiplier={FONT_SCALE_CAPS.control}
+                >
+                  Ghi bữa ăn
+                </Text>
+                <Text
+                  style={styles.idleSubtitle}
+                  numberOfLines={1}
+                  maxFontSizeMultiplier={FONT_SCALE_CAPS.tight}
+                >
+                  {pillSubtitle}
+                </Text>
+              </View>
+            </View>
+          </VoiceHoldButton>
+
+          <View style={styles.pillRightActions}>
+            <Pressable
+              style={({ pressed }) => [
+                styles.pillActionBtn,
+                pressed && !isLocked && styles.pillActionBtnPressed,
+                isLocked && styles.btnDisabled,
+              ]}
+              disabled={isLocked}
+              onPress={handleOpenCameraPress}
+              accessibilityRole="button"
+              accessibilityLabel="Chụp ảnh nhãn dinh dưỡng"
+            >
+              <AppIcon name="camera" size={20} color={COLORS.inkOnForest} />
+            </Pressable>
+
+            <Pressable
+              style={({ pressed }) => [
+                styles.pillActionBtn,
+                pressed && !isLocked && styles.pillActionBtnPressed,
+                isLocked && styles.btnDisabled,
+              ]}
+              disabled={isLocked}
+              onPress={handleOpenTextMode}
+              accessibilityRole="button"
+              accessibilityLabel={
+                hasText
+                  ? 'Tiếp tục nhập văn bản đang soạn'
+                  : 'Nhập món ăn bằng văn bản'
+              }
+            >
+              <AppIcon name="keyboard" size={20} color={COLORS.inkOnForest} />
+              {hasText ? <View style={styles.draftDot} pointerEvents="none" /> : null}
+            </Pressable>
+          </View>
+        </View>
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
-    paddingHorizontal: 14,
-    paddingTop: 8,
-    paddingBottom: 10,
+    paddingHorizontal: SPACE.lg,
+    paddingTop: SPACE.sm,
+    paddingBottom: SPACE.sm + 2,
     backgroundColor: COLORS.canvas,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.border,
   },
-  composer: {
+  // Forest Green Pill (Default — Phase 3 approved)
+  pill: {
     flexDirection: 'row',
-    alignItems: 'flex-end',
-    backgroundColor: COLORS.surface,
-    borderRadius: 26,
-    borderWidth: 1,
-    borderColor: COLORS.borderStrong,
-    paddingLeft: 6,
-    paddingRight: 6,
-    paddingVertical: 5,
-    gap: 6,
-    ...CARD_SHADOW,
-  },
-  composerRecording: {
     alignItems: 'center',
-    paddingLeft: 14,
-    borderColor: COLORS.brand,
-    backgroundColor: COLORS.brandSoft,
-  },
-  cameraBtn: {
-    width: 44,
-    height: 44,
+    minHeight: TOUCH_TARGET.captureBar,
     borderRadius: RADII.pill,
-    backgroundColor: COLORS.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: COLORS.border,
+    backgroundColor: COLORS.forest,
+    paddingLeft: 8,
+    paddingRight: 6,
+    paddingVertical: 6,
+    gap: 4,
+    ...SHADOWS.cta,
+  },
+  pillLoading: {
+    backgroundColor: COLORS.forestMid,
+  },
+  voiceIdleSlot: {
+    flex: 1,
+    alignItems: 'stretch',
+    justifyContent: 'center',
+  },
+  idleTriggerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingRight: 4,
+  },
+  micBadge: {
+    width: 40,
+    height: 40,
+    borderRadius: RADII.pill,
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  cameraBtnPressed: {
-    opacity: 0.78,
-    transform: [{ scale: 0.96 }],
+  idleCopyCol: {
+    flex: 1,
+    gap: 1,
+    minWidth: 0,
   },
-  cameraBtnDisabled: {
-    opacity: 0.45,
+  idleTitle: {
+    fontSize: 14.5,
+    fontWeight: '800',
+    lineHeight: 19,
+    color: COLORS.inkOnForest,
   },
-  camWrap: {
-    width: 22,
-    height: 19,
+  idleSubtitle: {
+    fontSize: 11.5,
+    fontWeight: '500',
+    lineHeight: 15,
+    color: COLORS.inkOnForestMuted,
+  },
+  pillRightActions: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'flex-end',
+    gap: 2,
   },
-  camBump: {
-    width: 8,
-    height: 3,
-    borderTopLeftRadius: 2,
-    borderTopRightRadius: 2,
-    backgroundColor: COLORS.inkSecondary,
-    marginBottom: -1,
-  },
-  camBody: {
-    width: 20,
-    height: 15,
-    borderRadius: 4,
-    borderWidth: 1.8,
-    borderColor: COLORS.inkSecondary,
+  pillActionBtn: {
+    width: TOUCH_TARGET.min,
+    height: TOUCH_TARGET.min,
+    borderRadius: RADII.pill,
     alignItems: 'center',
     justifyContent: 'center',
+    position: 'relative',
   },
-  camLens: {
+  pillActionBtnPressed: {
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
+  },
+  draftDot: {
+    position: 'absolute',
+    top: 9,
+    right: 9,
     width: 7,
     height: 7,
     borderRadius: 4,
-    borderWidth: 1.6,
-    borderColor: COLORS.inkSecondary,
+    backgroundColor: COLORS.lime,
+  },
+  // Text Input Composer Mode
+  textComposer: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    backgroundColor: COLORS.surfaceElevated,
+    borderRadius: 26,
+    borderWidth: BORDER_WIDTH.focused,
+    borderColor: COLORS.forest,
+    paddingHorizontal: 6,
+    paddingVertical: 5,
+    gap: 4,
+    ...SHADOWS.elevated,
+  },
+  textIconBtn: {
+    width: TOUCH_TARGET.min,
+    height: TOUCH_TARGET.min,
+    borderRadius: RADII.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  textIconBtnPressed: {
+    backgroundColor: COLORS.surfaceSubtle,
   },
   input: {
     flex: 1,
     fontSize: 15,
     lineHeight: 21,
     color: COLORS.ink,
-    minHeight: 44,
+    minHeight: TOUCH_TARGET.min,
     maxHeight: 96,
     paddingTop: 10,
     paddingBottom: 10,
     paddingHorizontal: 4,
   },
-  recordingStrip: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    minHeight: 38,
-    gap: 8,
-  },
-  recordingLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-  },
-  recDot: {
-    width: 9,
-    height: 9,
-    borderRadius: 5,
-    backgroundColor: COLORS.danger,
-  },
-  recTimer: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: COLORS.ink,
-  },
-  recHint: {
-    flex: 1,
-    fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.brandDark,
-    textAlign: 'center',
-  },
-  cancelPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: RADII.pill,
-    backgroundColor: COLORS.surface,
-  },
-  cancelPillText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.inkSecondary,
-  },
   sendCircle: {
-    width: 40,
-    height: 40,
+    width: TOUCH_TARGET.min,
+    height: TOUCH_TARGET.min,
     borderRadius: RADII.pill,
-    backgroundColor: COLORS.brand,
+    backgroundColor: COLORS.forest,
     alignItems: 'center',
     justifyContent: 'center',
   },
   sendCircleDisabled: {
-    backgroundColor: COLORS.borderStrong,
+    backgroundColor: COLORS.disabledBg,
   },
   sendCirclePressed: {
-    opacity: 0.82,
+    backgroundColor: COLORS.forestPressed,
     transform: [{ scale: 0.96 }],
   },
   sendArrow: {
-    color: '#FFFFFF',
-    fontSize: 19,
+    color: COLORS.inkOnForest,
+    fontSize: 20,
     fontWeight: '800',
     lineHeight: 22,
+  },
+  backToVoiceBtn: {
+    width: TOUCH_TARGET.min,
+    height: TOUCH_TARGET.min,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.sageSoft,
+    borderWidth: BORDER_WIDTH.hairline,
+    borderColor: COLORS.sageBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  btnDisabled: {
+    opacity: 0.48,
   },
 });

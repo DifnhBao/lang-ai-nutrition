@@ -17,96 +17,32 @@ import { fetchUserProfile } from './src/lib/api';
 import { supabase } from './src/lib/supabase';
 import { useKeyboardHeight } from './src/lib/useKeyboardHeight';
 import type { Profile } from './src/shared/schemas/domain';
-import { COLORS, RADII } from './src/theme/tokens';
+import type { AppIconName } from './src/assets';
+import { AppIcon } from './src/components/illustrations';
+import { BORDER_WIDTH, COLORS, RADII, TOUCH_TARGET } from './src/theme/tokens';
+import { FONT_SCALE_CAPS } from './src/theme/typography';
 import { ConnectionCheckScreen } from './src/screens/ConnectionCheckScreen';
+import { DesignSystemPreviewScreen } from './src/screens/DesignSystemPreviewScreen';
 import { HomeScreen } from './src/screens/HomeScreen';
 import { LoginScreen } from './src/screens/LoginScreen';
 import { PotsScreen } from './src/screens/PotsScreen';
 import { ProfileScreen } from './src/screens/ProfileScreen';
 
-// Cấu trúc tab thuần TypeScript (không cài native navigation).
-// M4: Hôm nay | Nồi | Hồ sơ; M6 sẽ thêm 'pantry' (Tủ đồ).
+// Cấu trúc tab thuần TypeScript (Quyết định D02 — không cài native navigation).
+// Hiện tại: 3 tab thực tế (Hôm nay | Nồi của tôi | Cá nhân). M6 sẽ bổ sung 'pantry' (Tủ đồ).
 type TabId = 'home' | 'pots' | 'profile';
 
 interface TabConfig {
   id: TabId;
   label: string;
+  icon: AppIconName;
 }
 
 const TABS: ReadonlyArray<TabConfig> = [
-  { id: 'home', label: 'Hôm nay' },
-  { id: 'pots', label: 'Nồi' },
-  { id: 'profile', label: 'Hồ sơ' },
+  { id: 'home', label: 'Hôm nay', icon: 'tab-home' },
+  { id: 'pots', label: 'Nồi của tôi', icon: 'tab-pot' },
+  { id: 'profile', label: 'Cá nhân', icon: 'tab-user' },
 ];
-
-/** Biểu tượng tối giản vẽ bằng View thuần (không cần icon font hay SVG native) */
-function TabGlyph({ id, active }: { id: TabId; active: boolean }) {
-  const color = active ? COLORS.brand : COLORS.inkSubtle;
-  if (id === 'home') {
-    return (
-      <View style={styles.glyphBox}>
-        <View
-          style={[
-            styles.glyphHomeRoof,
-            { borderBottomColor: color },
-          ]}
-        />
-        <View
-          style={[
-            styles.glyphHomeBody,
-            {
-              borderColor: color,
-              backgroundColor: active ? COLORS.brand : 'transparent',
-            },
-          ]}
-        />
-      </View>
-    );
-  }
-  if (id === 'pots') {
-    return (
-      <View style={styles.glyphBox}>
-        <View style={[styles.glyphPotKnob, { backgroundColor: color }]} />
-        <View style={[styles.glyphPotLid, { backgroundColor: color }]} />
-        <View style={styles.glyphPotBodyRow}>
-          <View style={[styles.glyphPotHandle, { backgroundColor: color }]} />
-          <View
-            style={[
-              styles.glyphPotBody,
-              {
-                borderColor: color,
-                backgroundColor: active ? COLORS.brand : 'transparent',
-              },
-            ]}
-          />
-          <View style={[styles.glyphPotHandle, { backgroundColor: color }]} />
-        </View>
-      </View>
-    );
-  }
-  return (
-    <View style={styles.glyphBox}>
-      <View
-        style={[
-          styles.glyphUserHead,
-          {
-            borderColor: color,
-            backgroundColor: active ? COLORS.brand : 'transparent',
-          },
-        ]}
-      />
-      <View
-        style={[
-          styles.glyphUserShoulder,
-          {
-            borderColor: color,
-            backgroundColor: active ? COLORS.brand : 'transparent',
-          },
-        ]}
-      />
-    </View>
-  );
-}
 
 class ErrorBoundary extends Component<
   { children: ReactNode },
@@ -148,6 +84,7 @@ export default function App() {
     profile: false,
   });
   const [showDebugScreen, setShowDebugScreen] = useState(false);
+  const [showDesignPreview, setShowDesignPreview] = useState(false);
 
   const switchTab = useCallback((tab: TabId) => {
     setActiveTab(tab);
@@ -156,6 +93,7 @@ export default function App() {
 
   const [profile, setProfile] = useState<Profile | null>(null);
   const [profileLoaded, setProfileLoaded] = useState(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
   const [homeRefreshTick, setHomeRefreshTick] = useState(0);
   const [potsRefreshTick, setPotsRefreshTick] = useState(0);
   const [potsInitialToast, setPotsInitialToast] = useState<string | null>(null);
@@ -176,9 +114,11 @@ export default function App() {
       if (!nextSession) {
         setProfile(null);
         setProfileLoaded(false);
+        setProfileError(null);
         setActiveTab('home');
         setVisitedTabs({ home: true, pots: false, profile: false });
         setShowDebugScreen(false);
+        setShowDesignPreview(false);
       }
     });
 
@@ -194,17 +134,27 @@ export default function App() {
   }, []);
 
   const loadProfile = useCallback(async (userId: string) => {
+    setProfileError(null);
     try {
       const p = await fetchUserProfile(userId);
       setProfile(p);
-    } catch {
-      // Giữ trạng thái an toàn nếu mạng yếu
+    } catch (err) {
+      setProfileError(
+        err instanceof Error ? err.message : 'Không tải được hồ sơ mục tiêu.',
+      );
     } finally {
       setProfileLoaded(true);
     }
   }, []);
 
   useEffect(() => {
+    if (session?.user?.id) {
+      setProfileLoaded(false);
+      void loadProfile(session.user.id);
+    }
+  }, [session?.user?.id, loadProfile]);
+
+  const handleRetryProfile = useCallback(() => {
     if (session?.user?.id) {
       setProfileLoaded(false);
       void loadProfile(session.user.id);
@@ -243,14 +193,19 @@ export default function App() {
         <StatusBar style="dark" />
         {initializing ? (
           <View style={styles.center}>
-            <ActivityIndicator size="large" color={COLORS.brand} />
+            <ActivityIndicator size="large" color={COLORS.forest} />
           </View>
         ) : !session ? (
           <LoginScreen />
+        ) : __DEV__ && showDesignPreview ? (
+          <DesignSystemPreviewScreen onBack={() => setShowDesignPreview(false)} />
         ) : showDebugScreen ? (
           <ConnectionCheckScreen
             userEmail={session.user.email ?? session.user.id}
             onBack={() => setShowDebugScreen(false)}
+            onOpenDesignPreview={
+              __DEV__ ? () => setShowDesignPreview(true) : undefined
+            }
           />
         ) : (
           <View style={styles.shell}>
@@ -262,8 +217,10 @@ export default function App() {
                   userId={session.user.id}
                   profile={profile}
                   profileLoaded={profileLoaded}
+                  profileError={profileError}
                   refreshTick={homeRefreshTick}
                   onGoToProfile={() => switchTab('profile')}
+                  onRetryProfile={handleRetryProfile}
                   onPotCreated={handlePotCreated}
                   onPotConsumed={handlePotConsumed}
                 />
@@ -295,26 +252,52 @@ export default function App() {
                     userId={session.user.id}
                     userEmail={session.user.email ?? session.user.id}
                     profile={profile}
-                    onProfileSaved={(saved) => setProfile(saved)}
+                    onProfileSaved={(saved) => {
+                      setProfile(saved);
+                      setProfileError(null);
+                      setProfileLoaded(true);
+                    }}
                     onOpenDebug={() => setShowDebugScreen(true)}
                   />
                 </View>
               ) : null}
             </View>
 
-            {/* Ẩn Bottom Tab Bar khi bàn phím đang mở để vùng nhập liệu bám sát đỉnh bàn phím */}
+            {/* Ẩn Bottom Navigation khi bàn phím đang mở để vùng nhập liệu bám sát đỉnh bàn phím */}
             {keyboardHeight === 0 ? (
-              <View style={styles.tabBar}>
+              <View style={styles.tabBar} accessibilityRole="tablist">
                 {TABS.map((tab) => {
                   const active = activeTab === tab.id;
                   return (
                     <Pressable
                       key={tab.id}
-                      style={styles.tabItem}
+                      style={({ pressed }) => [
+                        styles.tabItem,
+                        pressed && styles.tabItemPressed,
+                      ]}
                       onPress={() => switchTab(tab.id)}
+                      accessibilityRole="tab"
+                      accessibilityState={{ selected: active }}
+                      accessibilityLabel={tab.label}
                     >
-                      <TabGlyph id={tab.id} active={active} />
-                      <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>
+                      <View
+                        style={[
+                          styles.tabIconPill,
+                          active && styles.tabIconPillActive,
+                        ]}
+                      >
+                        <AppIcon
+                          name={tab.icon}
+                          size={22}
+                          active={active}
+                          color={active ? COLORS.forest : COLORS.inkMuted}
+                        />
+                      </View>
+                      <Text
+                        style={[styles.tabLabel, active && styles.tabLabelActive]}
+                        numberOfLines={1}
+                        maxFontSizeMultiplier={FONT_SCALE_CAPS.tight}
+                      >
                         {tab.label}
                       </Text>
                     </Pressable>
@@ -356,95 +339,41 @@ const styles = StyleSheet.create({
   tabBar: {
     flexDirection: 'row',
     backgroundColor: COLORS.surface,
-    borderTopWidth: 1,
+    borderTopWidth: BORDER_WIDTH.hairline,
     borderTopColor: COLORS.border,
-    paddingTop: 8,
+    paddingTop: 6,
     paddingBottom: Platform.OS === 'android' ? 12 : 22,
+    minHeight: 58,
   },
   tabItem: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 4,
-    minHeight: 44,
+    gap: 3,
+    minHeight: TOUCH_TARGET.min,
   },
-  glyphBox: {
-    width: 22,
-    height: 20,
+  tabItemPressed: {
+    opacity: 0.78,
+  },
+  tabIconPill: {
+    width: 48,
+    height: 30,
+    borderRadius: RADII.pill,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  glyphHomeRoof: {
-    width: 0,
-    height: 0,
-    borderLeftWidth: 9,
-    borderRightWidth: 9,
-    borderBottomWidth: 7,
-    borderLeftColor: 'transparent',
-    borderRightColor: 'transparent',
-  },
-  glyphHomeBody: {
-    width: 13,
-    height: 9,
-    borderWidth: 1.8,
-    borderTopWidth: 0,
-    borderBottomLeftRadius: 2,
-    borderBottomRightRadius: 2,
-  },
-  glyphPotKnob: {
-    width: 4,
-    height: 2,
-    borderTopLeftRadius: 2,
-    borderTopRightRadius: 2,
-    marginBottom: 1,
-  },
-  glyphPotLid: {
-    width: 15,
-    height: 2,
-    borderRadius: 1,
-    marginBottom: 1.5,
-  },
-  glyphPotBodyRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-  },
-  glyphPotHandle: {
-    width: 2.5,
-    height: 2,
-    borderRadius: 1,
-    marginTop: 2,
-  },
-  glyphPotBody: {
-    width: 13,
-    height: 9,
-    borderWidth: 1.8,
-    borderBottomLeftRadius: 4,
-    borderBottomRightRadius: 4,
-    marginHorizontal: 1,
-  },
-  glyphUserHead: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    borderWidth: 1.8,
-    marginBottom: 2,
-  },
-  glyphUserShoulder: {
-    width: 15,
-    height: 7,
-    borderTopLeftRadius: 8,
-    borderTopRightRadius: 8,
-    borderWidth: 1.8,
-    borderBottomWidth: 0,
+  tabIconPillActive: {
+    backgroundColor: COLORS.sageSoft,
   },
   tabLabel: {
     fontSize: 11,
     fontWeight: '600',
-    color: COLORS.inkSubtle,
+    lineHeight: 15,
+    color: COLORS.inkMuted,
   },
   tabLabelActive: {
-    color: COLORS.brandDark,
-    fontWeight: '700',
+    color: COLORS.forest,
+    fontWeight: '800',
   },
   errorBoundary: {
     flexGrow: 1,

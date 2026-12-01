@@ -1,24 +1,24 @@
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import { COLORS, RADII } from '../theme/tokens';
+import { AppIcon } from './illustrations';
 
 interface ExpandChevronProps {
   expanded: boolean;
 }
 
 /**
- * Nút mũi tên mở rộng/thu gọn vẽ bằng View thuần (không phụ thuộc font ký tự Unicode),
- * độ tương phản rõ ràng trên nền sáng Warm Clean Organic.
+ * Nút mũi tên mở rộng/thu gọn chuẩn V2 dùng AppIcon 'chevron-down' xoay 180° khi mở.
+ * Tương thích hoàn toàn với DaySummary, PotCard và PotsScreen (kích thước cố định 28×28dp).
  */
 export function ExpandChevron({ expanded }: ExpandChevronProps) {
   return (
     <View style={[styles.circle, expanded && styles.circleExpanded]}>
-      <View
-        style={[
-          styles.arrow,
-          expanded ? styles.arrowUp : styles.arrowDown,
-          expanded && styles.arrowExpanded,
-        ]}
+      <AppIcon
+        name="chevron-down"
+        size={14}
+        color={expanded ? COLORS.forest : COLORS.inkMuted}
+        style={expanded ? styles.iconRotated : undefined}
       />
     </View>
   );
@@ -36,25 +36,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   circleExpanded: {
-    backgroundColor: COLORS.brandSoft,
-    borderColor: COLORS.brandBorder,
+    backgroundColor: COLORS.sageSoft,
+    borderColor: COLORS.sageBorder,
   },
-  arrow: {
-    width: 8,
-    height: 8,
-    borderRightWidth: 2.2,
-    borderBottomWidth: 2.2,
-    borderColor: COLORS.inkSecondary,
-  },
-  arrowDown: {
-    transform: [{ rotate: '45deg' }],
-    marginTop: -3,
-  },
-  arrowUp: {
-    transform: [{ rotate: '-135deg' }],
-    marginTop: 3,
-  },
-  arrowExpanded: {
-    borderColor: COLORS.brandDark,
+  iconRotated: {
+    transform: [{ rotate: '180deg' }],
   },
 });

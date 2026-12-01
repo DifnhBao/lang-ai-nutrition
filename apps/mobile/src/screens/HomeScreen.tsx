@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Pressable,
   RefreshControl,
@@ -7,6 +7,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import NetInfo from '@react-native-community/netinfo';
 import type { Profile } from '../shared/schemas/domain';
 import type { ParseResponse } from '../shared/schemas/parse';
 import type {
@@ -32,7 +33,9 @@ import {
 } from '../lib/api';
 import { deleteTempAudioFile, readAudioAsBase64 } from '../lib/audio';
 import { deleteTempImageFile } from '../lib/media';
-import { COLORS, formatVietnamShortDate, RADII } from '../theme/tokens';
+import { useVoiceRecorder } from '../lib/useVoiceRecorder';
+import { BORDER_WIDTH, COLORS, RADII, SPACE } from '../theme/tokens';
+import { FONT_SCALE_CAPS } from '../theme/typography';
 import { useKeyboardHeight } from '../lib/useKeyboardHeight';
 import { CaptureBar } from '../components/CaptureBar';
 import {
@@ -42,6 +45,9 @@ import {
 import { DaySummary } from '../components/DaySummary';
 import { LabelConfirmCard } from '../components/LabelConfirmCard';
 import { QuickRepeatList } from '../components/QuickRepeatList';
+import { VoiceRecordingSheet } from '../components/VoiceRecordingSheet';
+import { BrandWordmark, EditorialIllustration } from '../components/illustrations';
+import { StatusBanner } from '../components/ui';
 import {
   CameraCaptureModal,
   type CameraCaptureResult,
@@ -51,8 +57,10 @@ interface HomeScreenProps {
   userId: string;
   profile: Profile | null;
   profileLoaded: boolean;
+  profileError: string | null;
   refreshTick: number;
   onGoToProfile: () => void;
+  onRetryProfile: () => void;
   onPotCreated: (info: { potName: string; defaultOilUpdated: boolean }) => void;
   onPotConsumed: () => void;
 }
@@ -67,15 +75,20 @@ export function HomeScreen({
   userId,
   profile,
   profileLoaded,
+  profileError,
   refreshTick,
   onGoToProfile,
+  onRetryProfile,
   onPotCreated,
   onPotConsumed,
 }: HomeScreenProps) {
   const [summary, setSummary] = useState<TodaySummaryData>(EMPTY_SUMMARY);
   const [activePots, setActivePots] = useState<PotWithIngredients[]>([]);
   const [loadingToday, setLoadingToday] = useState(true);
+  const [hasLoadedToday, setHasLoadedToday] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [isOffline, setIsOffline] = useState(false);
 
   const [quickItems, setQuickItems] = useState<QuickRepeatItem[]>([]);
   const [quickBusyKey, setQuickBusyKey] = useState<string | null>(null);
@@ -84,6 +97,7 @@ export function HomeScreen({
   const [pendingParse, setPendingParse] = useState<ParseResponse | null>(null);
   const [pendingInputKind, setPendingInputKind] = useState<'text' | 'audio'>('text');
   const [savingMeal, setSavingMeal] = useState(false);
+  const [openTextSignal, setOpenTextSignal] = useState(0);
 
   // Luồng chụp nhãn dinh dưỡng (M5)
   const [cameraVisible, setCameraVisible] = useState(false);
@@ -92,15 +106,39 @@ export function HomeScreen({
   const [pendingImageUri, setPendingImageUri] = useState<string | null>(null);
   const [savingLabel, setSavingLabel] = useState(false);
 
+  const activePotsRef = useRef<PotWithIngredients[]>(activePots);
+  activePotsRef.current = activePots;
   const pendingAudioUriRef = useRef<string | null>(null);
   const pendingImageUriRef = useRef<string | null>(null);
   const activeParseRunIdRef = useRef(0);
   const activeLabelRunIdRef = useRef(0);
   const hasLoadedOnceRef = useRef(false);
+  const quickLogLockRef = useRef(false);
 
+  const [voiceSheetMounted, setVoiceSheetMounted] = useState(false);
+  const voiceSheetMountedRef = useRef(false);
+  voiceSheetMountedRef.current = voiceSheetMounted;
+  const pendingOpenTextAfterDismissRef = useRef(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusToast, setStatusToast] = useState<string | null>(null);
   const keyboardHeight = useKeyboardHeight();
+
+  // Nhận diện trạng thái mạng thiết bị (chỉ hiển thị cảnh báo offline khi isConnected === false tường minh)
+  useEffect(() => {
+    let unsubscribe: (() => void) | undefined;
+    try {
+      unsubscribe = NetInfo.addEventListener((state) => {
+        if (typeof state.isConnected === 'boolean') {
+          setIsOffline(!state.isConnected);
+        }
+      });
+    } catch {
+      // Bỏ qua an toàn nếu môi trường không hỗ trợ listener
+    }
+    return () => {
+      unsubscribe?.();
+    };
+  }, []);
 
   const cleanupPendingAudio = useCallback(() => {
     if (pendingAudioUriRef.current) {
@@ -138,6 +176,7 @@ export function HomeScreen({
         setLoadingToday(true);
       }
       setErrorMsg(null);
+      setLoadFailed(false);
 
       try {
         const [todayData, freshQuick, pots] = await Promise.all([
@@ -149,7 +188,9 @@ export function HomeScreen({
         setQuickItems(freshQuick);
         setActivePots(pots);
         hasLoadedOnceRef.current = true;
+        setHasLoadedToday(true);
       } catch (err) {
+        setLoadFailed(true);
         setErrorMsg(err instanceof Error ? err.message : 'Lỗi tải dữ liệu.');
       } finally {
         setLoadingToday(false);
@@ -174,76 +215,143 @@ export function HomeScreen({
     };
   }, [userId, loadData, refreshTick]);
 
-  const handleSubmitText = async (text: string): Promise<boolean> => {
-    cleanupPendingAudio();
-    const runId = ++activeParseRunIdRef.current;
-    setErrorMsg(null);
-    setPendingInputKind('text');
-    setPendingParse(null);
-    setParsing(true);
-    try {
-      const [result, pots] = await Promise.all([
-        parseTextMeal(text, profile?.tz ?? DEFAULT_TZ),
-        fetchActivePots(userId).catch(() => activePots),
-      ]);
-      if (activeParseRunIdRef.current !== runId) return false;
-      setActivePots(pots);
-      setPendingParse(result);
-      return true;
-    } catch (err) {
-      if (activeParseRunIdRef.current === runId) {
-        setErrorMsg(
-          err instanceof Error ? err.message : 'Không phân tích được bữa ăn.',
-        );
+  const handleSubmitText = useCallback(
+    async (text: string): Promise<boolean> => {
+      cleanupPendingAudio();
+      const runId = ++activeParseRunIdRef.current;
+      setErrorMsg(null);
+      setLoadFailed(false);
+      setPendingInputKind('text');
+      setPendingParse(null);
+      setParsing(true);
+      try {
+        const [result, pots] = await Promise.all([
+          parseTextMeal(text, profile?.tz ?? DEFAULT_TZ),
+          fetchActivePots(userId).catch(() => activePotsRef.current),
+        ]);
+        if (activeParseRunIdRef.current !== runId) return false;
+        setActivePots(pots);
+        setPendingParse(result);
+        return true;
+      } catch (err) {
+        if (activeParseRunIdRef.current === runId) {
+          setErrorMsg(
+            err instanceof Error ? err.message : 'Không phân tích được bữa ăn.',
+          );
+        }
+        return false;
+      } finally {
+        if (activeParseRunIdRef.current === runId) {
+          setParsing(false);
+        }
       }
-      return false;
-    } finally {
-      if (activeParseRunIdRef.current === runId) {
-        setParsing(false);
+    },
+    [cleanupPendingAudio, profile?.tz, userId],
+  );
+
+  // Một bộ điều khiển ghi âm duy nhất toàn màn hình Home (D11 & D14)
+  const {
+    state: voiceState,
+    startSession: startVoiceSession,
+    stopAndSubmit: stopVoiceAndSubmit,
+    cancelSession: cancelVoiceSession,
+    closeSheet: closeVoiceSheet,
+    subscribeTelemetry: subscribeVoiceTelemetry,
+    getTelemetry: getVoiceTelemetry,
+  } = useVoiceRecorder({
+    onProcessRecording: async (capture, ctx) => {
+      // Đọc base64 từ tệp tạm (không ghi nội dung/base64 vào log); luôn báo xong đọc tệp trong finally
+      let encoded: Awaited<ReturnType<typeof readAudioAsBase64>>;
+      try {
+        encoded = await readAudioAsBase64(capture.uri);
+      } finally {
+        ctx.onFileReadFinished();
       }
-    }
-  };
 
-  const handleVoiceCaptured = async (capture: { uri: string; durationMs: number }) => {
-    cleanupPendingAudio();
-    pendingAudioUriRef.current = capture.uri;
+      if (!ctx.isCurrentSession()) {
+        return;
+      }
 
-    const runId = ++activeParseRunIdRef.current;
-    setErrorMsg(null);
-    setPendingInputKind('audio');
-    setPendingParse(null);
-    // Mở khung skeleton Thẻ xác nhận ngay khi thả nút để phản hồi tức thì
-    setParsing(true);
-
-    try {
-      const encoded = await readAudioAsBase64(capture.uri);
       const [result, pots] = await Promise.all([
         parseAudioMeal(
           encoded.base64,
           encoded.mime,
           profile?.tz ?? DEFAULT_TZ,
         ),
-        fetchActivePots(userId).catch(() => activePots),
+        fetchActivePots(userId).catch(() => activePotsRef.current),
       ]);
-      if (activeParseRunIdRef.current !== runId) {
-        cleanupPendingAudio();
+
+      // Nếu phiên đã bị hủy / hết thời gian chờ / unmount -> tuyệt đối không mở ConfirmationCard
+      if (!ctx.isCurrentSession()) {
         return;
       }
-      setActivePots(pots);
-      setPendingParse(result);
-    } catch (err) {
+
       cleanupPendingAudio();
-      if (activeParseRunIdRef.current === runId) {
-        setErrorMsg(
-          err instanceof Error ? err.message : 'Không xử lý được đoạn ghi âm.',
-        );
-      }
-    } finally {
-      if (activeParseRunIdRef.current === runId) {
-        setParsing(false);
-      }
+      pendingAudioUriRef.current = capture.uri;
+      setActivePots(pots);
+      setPendingInputKind('audio');
+      setPendingParse(result);
+    },
+  });
+
+  const isVoiceSessionActive = voiceState.sheetVisible;
+
+  useEffect(() => {
+    if (isVoiceSessionActive) {
+      pendingOpenTextAfterDismissRef.current = false;
+      setVoiceSheetMounted(true);
     }
-  };
+  }, [isVoiceSessionActive]);
+
+  const handleVoiceSheetDismissed = useCallback(() => {
+    setVoiceSheetMounted(false);
+    if (pendingOpenTextAfterDismissRef.current) {
+      pendingOpenTextAfterDismissRef.current = false;
+      setOpenTextSignal((n) => n + 1);
+    }
+  }, []);
+
+  const handleStartVoiceSession = useCallback(() => {
+    if (parsing || parsingLabel || savingMeal || savingLabel || voiceSheetMountedRef.current) {
+      return;
+    }
+    setErrorMsg(null);
+    setLoadFailed(false);
+    void startVoiceSession();
+  }, [parsing, parsingLabel, savingMeal, savingLabel, startVoiceSession]);
+
+  const handleSwitchVoiceToText = useCallback(() => {
+    if (voiceSheetMountedRef.current) {
+      pendingOpenTextAfterDismissRef.current = true;
+      void closeVoiceSheet();
+      return;
+    }
+    void closeVoiceSheet().then(() => {
+      setOpenTextSignal((n) => n + 1);
+    });
+  }, [closeVoiceSheet]);
+
+  const handleCancelVoice = useCallback(() => {
+    void cancelVoiceSession();
+  }, [cancelVoiceSession]);
+
+  const handleStopVoice = useCallback(() => {
+    void stopVoiceAndSubmit();
+  }, [stopVoiceAndSubmit]);
+
+  const handleRetryVoice = useCallback(() => {
+    void startVoiceSession();
+  }, [startVoiceSession]);
+
+  const handleCloseVoice = useCallback(() => {
+    void closeVoiceSheet();
+  }, [closeVoiceSheet]);
+
+  const handleOpenCamera = useCallback(() => {
+    if (!isVoiceSessionActive && !voiceSheetMountedRef.current) {
+      setCameraVisible(true);
+    }
+  }, [isVoiceSessionActive]);
 
   const handleCancelConfirmation = () => {
     if (savingMeal) return;
@@ -260,6 +368,7 @@ export function HomeScreen({
   }) => {
     setSavingMeal(true);
     setErrorMsg(null);
+    setLoadFailed(false);
     try {
       const consumedPot = payload.items.some((it) => Boolean(it.pot_id));
       const res = await commitMealRpc({
@@ -285,6 +394,7 @@ export function HomeScreen({
   const handleSaveConfirmedPot = async (payload: SavePotSubmitPayload) => {
     setSavingMeal(true);
     setErrorMsg(null);
+    setLoadFailed(false);
     try {
       const res = await commitPotRpc({
         name: payload.name,
@@ -322,6 +432,7 @@ export function HomeScreen({
 
     const runId = ++activeLabelRunIdRef.current;
     setErrorMsg(null);
+    setLoadFailed(false);
     setPendingLabelParse(null);
     setParsingLabel(true);
 
@@ -366,6 +477,7 @@ export function HomeScreen({
   const handleSaveConfirmedLabel = async (food: CommitCustomFoodInput) => {
     setSavingLabel(true);
     setErrorMsg(null);
+    setLoadFailed(false);
     try {
       await commitCustomFoodRpc({ food });
       setPendingLabelParse(null);
@@ -380,49 +492,100 @@ export function HomeScreen({
     }
   };
 
-  const handleQuickLog = async (item: QuickRepeatItem) => {
-    setErrorMsg(null);
-    setQuickBusyKey(item.key);
-    try {
-      const res = await commitMealRpc({
-        inputKind: 'quick_repeat',
-        transcript: `${item.display_name} (${Math.round(item.grams)}g)`,
-        wasEdited: false,
-        items: [
-          {
-            food_id: item.food_id,
-            pot_id: null,
-            display_name: item.display_name,
-            raw_name: item.display_name,
-            state: item.state,
-            grams: item.grams,
-            portion_fraction: null,
-            kcal: item.kcal,
-            protein_g: item.protein_g,
-            carb_g: item.carb_g,
-            fat_g: item.fat_g,
-            source: item.source,
-            confidence: 1,
-            flags: [],
-          },
-        ],
-      });
-      setStatusToast(`+${Math.round(res.total_kcal)} kcal · ${item.display_name}`);
-      const todayData = await fetchTodayMeals(userId);
-      setSummary(todayData);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Lỗi ghi nhanh.');
-    } finally {
-      setQuickBusyKey(null);
-    }
-  };
+  const handleQuickLog = useCallback(
+    (item: QuickRepeatItem) => {
+      // Khóa đồng bộ phía client chống double-tap trong lúc đang gửi yêu cầu lưu
+      if (quickLogLockRef.current) return;
+      quickLogLockRef.current = true;
+      setErrorMsg(null);
+      setLoadFailed(false);
+      setQuickBusyKey(item.key);
+      void (async () => {
+        try {
+          const res = await commitMealRpc({
+            inputKind: 'quick_repeat',
+            transcript: `${item.display_name} (${Math.round(item.grams)}g)`,
+            wasEdited: false,
+            items: [
+              {
+                food_id: item.food_id,
+                pot_id: null,
+                display_name: item.display_name,
+                raw_name: item.display_name,
+                state: item.state,
+                grams: item.grams,
+                portion_fraction: null,
+                kcal: item.kcal,
+                protein_g: item.protein_g,
+                carb_g: item.carb_g,
+                fat_g: item.fat_g,
+                source: item.source,
+                confidence: 1,
+                flags: [],
+              },
+            ],
+          });
+          setStatusToast(`+${Math.round(res.total_kcal)} kcal · ${item.display_name}`);
+          const todayData = await fetchTodayMeals(userId);
+          setSummary(todayData);
+        } catch (err) {
+          setErrorMsg(err instanceof Error ? err.message : 'Lỗi ghi nhanh.');
+        } finally {
+          quickLogLockRef.current = false;
+          setQuickBusyKey(null);
+        }
+      })();
+    },
+    [userId],
+  );
+
+  const quickRepeatSlot = useMemo(
+    () => (
+      <QuickRepeatList
+        items={quickItems}
+        busyKey={quickBusyKey}
+        loading={loadingToday}
+        onQuickLog={handleQuickLog}
+      />
+    ),
+    [quickItems, quickBusyKey, loadingToday, handleQuickLog],
+  );
+
+  const showMissingGoalBanner =
+    profileLoaded && !profileError && (!profile || profile.target_kcal <= 0);
 
   return (
     <View style={[styles.screen, keyboardHeight > 0 && { paddingBottom: keyboardHeight }]}>
-      {/* Header 1 dòng siêu sạch */}
+      {/* Home Header chuẩn V2 (Reference 01): Wordmark LẠNG (biến thể B có lá) + Phụ đề + Avatar thiên nhiên */}
       <View style={styles.header}>
-        <Text style={styles.brand}>LẠNG</Text>
-        <Text style={styles.dateText}>{formatVietnamShortDate()}</Text>
+        <View style={styles.brandBlock}>
+          <BrandWordmark variant="leaf" height={26} />
+          <Text
+            style={styles.subtitle}
+            numberOfLines={1}
+            maxFontSizeMultiplier={FONT_SCALE_CAPS.body}
+          >
+            Trợ lý dinh dưỡng AI của bạn
+          </Text>
+        </View>
+
+        <Pressable
+          style={({ pressed }) => [
+            styles.avatarBtn,
+            pressed && styles.avatarBtnPressed,
+          ]}
+          hitSlop={6}
+          onPress={onGoToProfile}
+          accessibilityRole="button"
+          accessibilityLabel="Mở màn hình Cá nhân"
+        >
+          <EditorialIllustration
+            id="avatar_nature"
+            width={38}
+            height={38}
+            circular
+          />
+        </Pressable>
       </View>
 
       <ScrollView
@@ -432,54 +595,93 @@ export function HomeScreen({
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
-            onRefresh={() => void loadData('pull')}
-            colors={[COLORS.brand]}
+            onRefresh={() => {
+              if (profileError) {
+                onRetryProfile();
+              }
+              void loadData('pull');
+            }}
+            colors={[COLORS.forest]}
           />
         }
       >
-        {/* Gợi ý 1 dòng nếu chưa có hồ sơ */}
-        {profileLoaded && !profile ? (
-          <Pressable style={styles.setupBanner} onPress={onGoToProfile}>
-            <Text style={styles.setupBannerText}>Chưa cài mục tiêu dinh dưỡng</Text>
-            <Text style={styles.setupBannerLink}>Cài đặt ›</Text>
-          </Pressable>
+        {isOffline ? (
+          <StatusBanner
+            variant="warning"
+            title="Không có kết nối mạng"
+            message="Thiết bị đang ngoại tuyến. Kết nối lại mạng rồi kéo xuống để cập nhật."
+          />
+        ) : null}
+
+        {profileError ? (
+          <StatusBanner
+            variant="error"
+            message={profileError}
+            actionLabel="Thử lại"
+            onActionPress={onRetryProfile}
+          />
+        ) : null}
+
+        {showMissingGoalBanner ? (
+          <StatusBanner
+            variant="warning"
+            message="Chưa thiết lập mục tiêu dinh dưỡng"
+            actionLabel="Cài đặt ›"
+            onActionPress={onGoToProfile}
+          />
         ) : null}
 
         {statusToast ? (
-          <View style={styles.toastBox}>
-            <Text style={styles.toastText}>{statusToast}</Text>
-          </View>
+          <StatusBanner
+            variant="success"
+            message={statusToast}
+            onDismiss={() => setStatusToast(null)}
+          />
         ) : null}
 
         {errorMsg ? (
-          <View style={styles.errorBox}>
-            <Text style={styles.errorText}>{errorMsg}</Text>
-          </View>
+          <StatusBanner
+            variant="error"
+            message={errorMsg}
+            actionLabel={loadFailed ? 'Thử lại' : undefined}
+            onActionPress={loadFailed ? () => void loadData('pull') : undefined}
+            onDismiss={!loadFailed ? () => setErrorMsg(null) : undefined}
+          />
         ) : null}
 
-        {/* Trục mắt: Hero Card -> Ăn lại nhanh -> Nhật ký hôm nay */}
+        {/* Trục mắt Reference 01: Hero Hôm nay + CalorieRing -> Ăn lại nhanh -> Nhật ký bữa ăn */}
         <DaySummary
           profile={profile}
+          profileLoaded={profileLoaded}
+          profileError={profileError}
           summary={summary}
           loading={loadingToday}
-          middleSlot={
-            <QuickRepeatList
-              items={quickItems}
-              busyKey={quickBusyKey}
-              onQuickLog={(item) => void handleQuickLog(item)}
-            />
-          }
+          initialLoadFailed={loadFailed && !hasLoadedToday}
+          middleSlot={quickRepeatSlot}
         />
       </ScrollView>
 
-      {/* Thanh nhập liệu đa phương thức neo đáy ngay vùng ngón cái */}
+      {/* Thanh nhập liệu đa phương thức Forest Green neo ngay trên Bottom Navigation */}
       <CaptureBar
         loading={parsing || parsingLabel}
+        voiceActive={isVoiceSessionActive || voiceSheetMounted}
+        openTextSignal={openTextSignal}
         onSubmitText={handleSubmitText}
-        onVoiceCaptured={(cap) => void handleVoiceCaptured(cap)}
-        onVoiceShortTap={() => setStatusToast('Đoạn ghi âm quá ngắn')}
-        onVoiceError={(msg) => setErrorMsg(msg)}
-        onOpenCamera={() => setCameraVisible(true)}
+        onStartVoice={handleStartVoiceSession}
+        onOpenCamera={handleOpenCamera}
+      />
+
+      {/* Voice Recording Sheet V2 (Phase 4 — Reference 01) */}
+      <VoiceRecordingSheet
+        state={voiceState}
+        subscribeTelemetry={subscribeVoiceTelemetry}
+        getTelemetry={getVoiceTelemetry}
+        onCancel={handleCancelVoice}
+        onStopAndSubmit={handleStopVoice}
+        onRetryRecord={handleRetryVoice}
+        onSwitchToText={handleSwitchVoiceToText}
+        onClose={handleCloseVoice}
+        onDismissed={handleVoiceSheetDismissed}
       />
 
       {/* Modal chụp ảnh nhãn dinh dưỡng (M5) */}
@@ -500,9 +702,9 @@ export function HomeScreen({
         onSave={(food) => void handleSaveConfirmedLabel(food)}
       />
 
-      {/* Thẻ xác nhận dạng Bottom Sheet (hỗ trợ Bữa ăn, Nấu Nồi, Ăn từ Nồi, Phân rã món ghép) */}
+      {/* Thẻ xác nhận dạng Bottom Sheet — chỉ mở sau khi VoiceRecordingSheet đóng xong để tránh chồng 2 modal */}
       <ConfirmationCard
-        visible={parsing || pendingParse !== null}
+        visible={!isVoiceSessionActive && !voiceSheetMounted && (parsing || pendingParse !== null)}
         loading={parsing}
         inputKind={pendingInputKind}
         parseResult={pendingParse}
@@ -526,73 +728,45 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 18,
-    paddingTop: 10,
-    paddingBottom: 10,
+    paddingHorizontal: SPACE.lg,
+    paddingTop: SPACE.sm + 2,
+    paddingBottom: SPACE.sm,
     backgroundColor: COLORS.canvas,
+    gap: SPACE.md,
   },
-  brand: {
-    fontSize: 22,
-    fontWeight: '900',
-    color: COLORS.brandDark,
-    letterSpacing: 0.6,
+  brandBlock: {
+    flex: 1,
+    gap: 2,
+    minWidth: 0,
   },
-  dateText: {
-    fontSize: 13,
-    fontWeight: '700',
+  subtitle: {
+    fontSize: 12,
+    fontWeight: '500',
+    lineHeight: 16,
     color: COLORS.inkMuted,
+  },
+  avatarBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: RADII.pill,
+    borderWidth: BORDER_WIDTH.hairline,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  avatarBtnPressed: {
+    opacity: 0.82,
+    transform: [{ scale: 0.96 }],
   },
   scroll: {
     flex: 1,
   },
   content: {
-    paddingHorizontal: 16,
-    paddingTop: 4,
-    paddingBottom: 20,
-    gap: 14,
-  },
-  setupBanner: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: COLORS.brandSoft,
-    borderWidth: 1,
-    borderColor: COLORS.brandBorder,
-    borderRadius: RADII.control,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-  },
-  setupBannerText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: COLORS.brandDark,
-  },
-  setupBannerLink: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: COLORS.brand,
-  },
-  toastBox: {
-    backgroundColor: COLORS.brandSoft,
-    borderRadius: RADII.control,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-  },
-  toastText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: COLORS.brandDark,
-    textAlign: 'center',
-  },
-  errorBox: {
-    backgroundColor: COLORS.dangerSoft,
-    borderRadius: RADII.control,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-  },
-  errorText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: COLORS.danger,
+    paddingHorizontal: SPACE.lg,
+    paddingTop: SPACE.xs,
+    paddingBottom: SPACE.xxl + 4,
+    gap: SPACE.md,
   },
 });

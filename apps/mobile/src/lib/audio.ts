@@ -21,6 +21,8 @@ export const MIN_RECORDING_MS = 500;
 export const VOICE_RECORDING_OPTIONS: RecordingOptions = {
   directory: 'cache',
   extension: '.m4a',
+  /** Bật native metering ngay trong constructor AudioRecorder (expo-audio@58.0.12 AudioRecorder.kt) */
+  isMeteringEnabled: true,
   sampleRate: 16000,
   numberOfChannels: 1,
   bitRate: 32000,
@@ -46,29 +48,32 @@ export const VOICE_RECORDING_OPTIONS: RecordingOptions = {
 export interface MicPermissionResult {
   granted: boolean;
   justPrompted: boolean;
+  canAskAgain: boolean;
   message?: string;
 }
 
 /**
- * Kiểm tra & xin quyền micro thân thiện.
- * Trả về `justPrompted = true` nếu vừa bật hộp thoại hệ thống (để tránh giữ ngón tay bị đứt).
+ * Kiểm tra & xin quyền micro thân thiện, phân biệt từ chối tạm thời và từ chối vĩnh viễn.
  */
 export async function ensureMicrophonePermission(): Promise<MicPermissionResult> {
   const existing = await getRecordingPermissionsAsync();
   if (existing.granted) {
-    return { granted: true, justPrompted: false };
+    return { granted: true, justPrompted: false, canAskAgain: true };
   }
 
   const requested = await requestRecordingPermissionsAsync();
   if (requested.granted) {
-    return { granted: true, justPrompted: true };
+    return { granted: true, justPrompted: true, canAskAgain: true };
   }
 
+  const canAskAgain = requested.canAskAgain !== false;
   return {
     granted: false,
     justPrompted: true,
-    message:
-      'LẠNG cần quyền micro để ghi âm bữa ăn. Hãy bật quyền Micro trong Cài đặt máy.',
+    canAskAgain,
+    message: canAskAgain
+      ? 'LẠNG cần quyền micro để ghi âm bữa ăn. Bạn có thể bấm Ghi lại để cấp quyền.'
+      : 'Quyền micro đang bị tắt. Hãy bật quyền Micro cho LẠNG trong Cài đặt máy.',
   };
 }
 
@@ -130,4 +135,12 @@ export function formatRecordingClock(elapsedMs: number): string {
   const totalSec = Math.max(0, Math.min(MAX_RECORDING_SECONDS, Math.floor(elapsedMs / 1000)));
   const sec = String(totalSec).padStart(2, '0');
   return `00:${sec}`;
+}
+
+/** Định dạng đồng hồ gọn cho VoiceRecordingSheet theo Reference 01 (vd: "0:08") */
+export function formatVoiceSheetClock(elapsedMs: number): string {
+  const totalSec = Math.max(0, Math.min(MAX_RECORDING_SECONDS, Math.floor(elapsedMs / 1000)));
+  const mins = Math.floor(totalSec / 60);
+  const sec = String(totalSec % 60).padStart(2, '0');
+  return `${mins}:${sec}`;
 }

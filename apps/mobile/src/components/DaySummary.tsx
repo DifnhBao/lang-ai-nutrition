@@ -1,386 +1,660 @@
-import React, { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import type { MealSlot, Profile } from '../shared/schemas/domain';
-import { formatVietnamTime, type TodaySummaryData } from '../lib/api';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
-  CARD_SHADOW,
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import type { Profile } from '../shared/schemas/domain';
+import type { TodaySummaryData } from '../lib/api';
+import {
+  buildMealCardPresentation,
+  computeDaySummaryViewModel,
+  DEFAULT_OVER_TARGET_KCAL,
+  formatMealItemPortion,
+  type MealLogItemLike,
+} from '../lib/homePresentation';
+import {
+  resolveFoodIllustration,
+  resolvePotIllustration,
+  type AvailableIllustrationId,
+} from '../assets';
+import {
+  BORDER_WIDTH,
   COLORS,
+  formatVietnamFullDate,
   formatViNumber,
   RADII,
+  SPACE,
   TABULAR_NUMS,
 } from '../theme/tokens';
+import { FONT_SCALE_CAPS, TYPOGRAPHY } from '../theme/typography';
 import { ExpandChevron } from './ExpandChevron';
+import {
+  CategoryIllustration,
+  EditorialIllustration,
+  FoodIllustration,
+} from './illustrations';
+import {
+  CalorieRing,
+  EmptyStateCard,
+  MacroProgressBar,
+  SurfaceCard,
+} from './ui';
 
 interface DaySummaryProps {
   profile: Profile | null;
+  profileLoaded: boolean;
+  profileError?: string | null;
   summary: TodaySummaryData;
   loading: boolean;
+  initialLoadFailed?: boolean;
   middleSlot?: React.ReactNode;
 }
 
-const MEAL_SLOT_LABELS: Record<MealSlot, string> = {
-  breakfast: 'Sáng',
-  lunch: 'Trưa',
-  dinner: 'Tối',
-  snack: 'Phụ',
-};
-
-function clampPct(value: number, target: number): number {
-  if (target <= 0) return 0;
-  return Math.max(0, Math.min(100, (value / target) * 100));
+function resolveMealItemAsset(item: MealLogItemLike): AvailableIllustrationId {
+  if (item.pot_id) {
+    return resolvePotIllustration(item.display_name).assetId;
+  }
+  return resolveFoodIllustration({
+    name: item.display_name,
+    state: item.state,
+    source: item.source,
+  }).assetId;
 }
 
-function MacroColumn({
-  label,
-  current,
-  target,
-  showEaten,
-  color,
-  trackColor,
-}: {
-  label: string;
-  current: number;
-  target: number;
-  showEaten: boolean;
-  color: string;
-  trackColor: string;
-}) {
-  const pct = clampPct(current, target);
-  const remain = Math.max(0, Math.round(target - current));
-  const valueText = showEaten
-    ? `${Math.round(current)}/${target}g`
-    : remain > 0
-      ? `${remain}g`
-      : 'Đủ';
+interface MealLogCardProps {
+  meal: TodaySummaryData['meals'][number];
+  isExpanded: boolean;
+  onToggle: (mealId: string) => void;
+}
 
-  return (
-    <View style={styles.macroCol}>
-      <Text style={styles.macroLabel}>{label}</Text>
-      <Text style={[styles.macroValue, TABULAR_NUMS]}>{valueText}</Text>
-      <View style={[styles.macroTrack, { backgroundColor: trackColor }]}>
-        <View style={[styles.macroFill, { width: `${pct}%`, backgroundColor: color }]} />
-      </View>
-    </View>
+const MealLogCard = React.memo(function MealLogCard({
+  meal,
+  isExpanded,
+  onToggle,
+}: MealLogCardProps) {
+  const pres = useMemo(
+    () => buildMealCardPresentation(meal, resolveMealItemAsset),
+    [meal],
   );
-}
-
-export function DaySummary({
-  profile,
-  summary,
-  loading,
-  middleSlot,
-}: DaySummaryProps) {
-  // Chạm vào Hero Card để chuyển nhanh giữa xem "Còn thiếu" và "Đã ăn / Mục tiêu"
-  const [showEatenMode, setShowEatenMode] = useState(false);
-  const [expandedMeals, setExpandedMeals] = useState<Record<string, boolean>>({});
-
-  const targetKcal = profile?.target_kcal ?? 2500;
-  const targetProtein = profile?.target_protein_g ?? 140;
-  const targetCarb = profile?.target_carb_g ?? 320;
-  const targetFat = profile?.target_fat_g ?? 70;
-
-  const { totals, meals } = summary;
-  const remainKcal = Math.round(targetKcal - totals.kcal);
-  const kcalPct = clampPct(totals.kcal, targetKcal);
-
-  const heroNumber = showEatenMode
-    ? formatViNumber(totals.kcal)
-    : remainKcal > 0
-      ? formatViNumber(remainKcal)
-      : remainKcal < -80
-        ? `+${formatViNumber(Math.abs(remainKcal))}`
-        : 'Đủ';
-
-  const heroCaption = showEatenMode
-    ? `/ ${formatViNumber(targetKcal)} kcal đã ăn`
-    : remainKcal > 0
-      ? 'kcal còn thiếu'
-      : remainKcal < -80
-        ? 'kcal vượt mục tiêu'
-        : 'mục tiêu hôm nay';
-
-  const toggleMeal = (mealId: string) => {
-    setExpandedMeals((prev) => ({ ...prev, [mealId]: !prev[mealId] }));
-  };
 
   return (
-    <View style={styles.wrapper}>
-      {/* Hero Summary Card — 1 cái nhìn thấy ngay phần còn thiếu */}
+    <SurfaceCard
+      variant="default"
+      padding="none"
+      style={styles.mealCard}
+    >
       <Pressable
-        style={styles.heroCard}
-        onPress={() => setShowEatenMode((prev) => !prev)}
+        style={({ pressed }) => [
+          styles.mealRowBtn,
+          pressed && styles.mealRowPressed,
+        ]}
+        onPress={() => onToggle(meal.id)}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: isExpanded }}
+        accessibilityLabel={`${pres.slotLabel}, ${pres.itemSummary}, ${pres.kcalText}`}
       >
-        <View style={styles.heroTop}>
-          <View style={styles.heroLeft}>
-            <Text style={[styles.heroNumber, TABULAR_NUMS]}>{heroNumber}</Text>
-            <Text style={styles.heroCaption}>{heroCaption}</Text>
-          </View>
-
-          <View style={styles.heroRight}>
-            <View
-              style={[
-                styles.pctPill,
-                kcalPct >= 100 ? styles.pctPillDone : styles.pctPillActive,
-              ]}
-            >
+        {/* Hình minh họa 48dp + huy hiệu số món nếu bữa có >= 2 món */}
+        <View style={styles.mealThumbWrap}>
+          <FoodIllustration
+            assetId={pres.assetId}
+            size={48}
+            accessibilityLabel={pres.itemSummary}
+          />
+          {pres.itemCountBadge !== null ? (
+            <View style={styles.itemCountBadge} pointerEvents="none">
               <Text
-                style={[
-                  styles.pctPillText,
-                  TABULAR_NUMS,
-                  kcalPct >= 100 && styles.pctPillTextDone,
-                ]}
+                style={[styles.itemCountBadgeText, TABULAR_NUMS]}
+                allowFontScaling={false}
               >
-                {Math.round(kcalPct)}%
+                {pres.itemCountBadge}
               </Text>
             </View>
-            <Text style={[styles.heroSubRatio, TABULAR_NUMS]}>
-              {formatViNumber(totals.kcal)} / {formatViNumber(targetKcal)}
+          ) : null}
+        </View>
+
+        {/* Cột giữa: Loại bữa · Giờ ăn + Tóm tắt món thật */}
+        <View style={styles.mealMidCol}>
+          <View style={styles.mealTitleLine}>
+            <Text
+              style={styles.mealSlot}
+              numberOfLines={1}
+              maxFontSizeMultiplier={FONT_SCALE_CAPS.control}
+            >
+              {pres.slotLabel}
             </Text>
+            {pres.timeLabel ? (
+              <Text
+                style={[styles.mealTime, TABULAR_NUMS]}
+                numberOfLines={1}
+                maxFontSizeMultiplier={FONT_SCALE_CAPS.tight}
+              >
+                · {pres.timeLabel}
+              </Text>
+            ) : null}
+            {pres.hasAiEstimate ? (
+              <View style={styles.aiEstimateDot} />
+            ) : null}
+          </View>
+
+          <View style={styles.mealSummaryRow}>
+            <Text
+              style={styles.mealItemSummary}
+              numberOfLines={2}
+              maxFontSizeMultiplier={FONT_SCALE_CAPS.body}
+            >
+              {pres.itemSummaryNames}
+            </Text>
+            {pres.extraItemsLabel ? (
+              <View style={styles.extraItemsPill}>
+                <Text
+                  style={[styles.extraItemsText, TABULAR_NUMS]}
+                  numberOfLines={1}
+                  maxFontSizeMultiplier={FONT_SCALE_CAPS.tight}
+                >
+                  {pres.extraItemsLabel}
+                </Text>
+              </View>
+            ) : null}
           </View>
         </View>
 
-        <View style={styles.mainTrack}>
-          <View
-            style={[
-              styles.mainFill,
-              {
-                width: `${kcalPct}%`,
-                backgroundColor: kcalPct > 108 ? COLORS.orange : COLORS.brand,
-              },
-            ]}
-          />
-        </View>
-
-        <View style={styles.macroRow}>
-          <MacroColumn
-            label="Đạm"
-            current={totals.protein_g}
-            target={targetProtein}
-            showEaten={showEatenMode}
-            color={COLORS.protein}
-            trackColor={COLORS.proteinSoft}
-          />
-          <MacroColumn
-            label="Tinh bột"
-            current={totals.carb_g}
-            target={targetCarb}
-            showEaten={showEatenMode}
-            color={COLORS.carb}
-            trackColor={COLORS.carbSoft}
-          />
-          <MacroColumn
-            label="Béo"
-            current={totals.fat_g}
-            target={targetFat}
-            showEaten={showEatenMode}
-            color={COLORS.fat}
-            trackColor={COLORS.fatSoft}
-          />
+        {/* Cột phải: Tổng kcal + Chevron mở rộng */}
+        <View style={styles.mealRightCol}>
+          <Text
+            style={[styles.mealKcal, TABULAR_NUMS]}
+            numberOfLines={1}
+            maxFontSizeMultiplier={FONT_SCALE_CAPS.tight}
+          >
+            {pres.kcalText}
+          </Text>
+          <ExpandChevron expanded={isExpanded} />
         </View>
       </Pressable>
 
+      {isExpanded ? (
+        <View style={styles.mealExpandedBody}>
+          <Text
+            style={[styles.mealMacroLine, TABULAR_NUMS]}
+            maxFontSizeMultiplier={FONT_SCALE_CAPS.body}
+          >
+            {pres.macroLine}
+          </Text>
+
+          {meal.meal_log_items.length > 0 ? (
+            <View style={styles.mealItemsList}>
+              {meal.meal_log_items.map((item) => {
+                const isEst =
+                  item.source === 'ai_estimate' ||
+                  item.flags.includes('ai_estimate');
+                const portionText = formatMealItemPortion(item);
+
+                return (
+                  <View key={item.id} style={styles.mealItemRow}>
+                    <FoodIllustration
+                      assetId={resolveMealItemAsset(item)}
+                      size={28}
+                    />
+
+                    <View style={styles.mealItemInfo}>
+                      <View style={styles.mealItemNameRow}>
+                        <Text
+                          style={styles.mealItemName}
+                          numberOfLines={2}
+                          maxFontSizeMultiplier={FONT_SCALE_CAPS.body}
+                        >
+                          {item.display_name}
+                        </Text>
+                        {isEst ? (
+                          <View style={styles.aiBadge}>
+                            <Text
+                              style={styles.aiBadgeText}
+                              maxFontSizeMultiplier={FONT_SCALE_CAPS.tight}
+                            >
+                              AI ước tính
+                            </Text>
+                          </View>
+                        ) : null}
+                      </View>
+
+                      {portionText ? (
+                        <Text
+                          style={[styles.mealItemPortion, TABULAR_NUMS]}
+                          maxFontSizeMultiplier={FONT_SCALE_CAPS.tight}
+                        >
+                          {portionText}
+                        </Text>
+                      ) : null}
+                    </View>
+
+                    <Text
+                      style={[styles.mealItemKcal, TABULAR_NUMS]}
+                      maxFontSizeMultiplier={FONT_SCALE_CAPS.tight}
+                    >
+                      {formatViNumber(item.kcal)} kcal
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+    </SurfaceCard>
+  );
+});
+
+/**
+ * Hero & Tổng quan ngày + Nhật ký bữa ăn chuẩn V2 (Reference 01):
+ * - Hero thoáng trực tiếp trên nền Warm Ivory (#F7F5EE) kèm phong cảnh ruộng bậc thang góc phải.
+ * - Bố cục 2 cột (~42% CalorieRing / ~58% Đã nạp + 3 macro Đạm, Tinh bột, Chất béo).
+ * - Chạm vùng Hero chuyển nhanh giữa 2 chế độ xem dinh dưỡng hiện có.
+ * - Nhật ký bữa ăn dạng Accordion gọn nhẹ, hình minh họa 48dp, bảo toàn đầy đủ thao tác mở/thu gọn.
+ */
+export const DaySummary = React.memo(function DaySummary({
+  profile,
+  profileLoaded,
+  profileError = null,
+  summary,
+  loading,
+  initialLoadFailed = false,
+  middleSlot,
+}: DaySummaryProps) {
+  const { width: windowWidth } = useWindowDimensions();
+  const isNarrow = windowWidth < 370;
+  const ringSize = isNarrow ? 120 : 136;
+  const ringStroke = isNarrow ? 10 : 12;
+
+  // Chạm vùng Hero để chuyển nhanh chế độ xem "Còn lại" <-> "Đã nạp / Mục tiêu"
+  const [showEatenMode, setShowEatenMode] = useState(false);
+  const [expandedMeals, setExpandedMeals] = useState<Record<string, boolean>>({});
+
+  const { totals, meals } = summary;
+  // Chỉ hiển thị số liệu khi cả bữa ăn lẫn hồ sơ lần đầu đã tải xong (tránh nháy 0 giả hoặc "chưa đặt mục tiêu" giả)
+  const isInitialHeroLoading = !profileLoaded || (loading && meals.length === 0);
+
+  const vm = useMemo(
+    () =>
+      computeDaySummaryViewModel({
+        profile,
+        totals,
+        showEatenMode,
+        hasProfileError: Boolean(profileError && !profile),
+        overThresholdKcal: DEFAULT_OVER_TARGET_KCAL,
+      }),
+    [profile, totals, showEatenMode, profileError],
+  );
+
+  const toggleMeal = useCallback((mealId: string) => {
+    setExpandedMeals((prev) => ({ ...prev, [mealId]: !prev[mealId] }));
+  }, []);
+
+  const toggleEatenMode = useCallback(() => {
+    setShowEatenMode((prev) => !prev);
+  }, []);
+
+  return (
+    <View style={styles.wrapper}>
+      {/* Hero Block thoáng trực tiếp trên Warm Ivory — không bọc thẻ nặng */}
+      <View style={styles.heroSection}>
+        <View style={styles.heroHeaderRow}>
+          <View style={styles.heroTitleWrap}>
+            <Text
+              style={TYPOGRAPHY.screenTitle}
+              maxFontSizeMultiplier={FONT_SCALE_CAPS.control}
+            >
+              Hôm nay
+            </Text>
+            <Text
+              style={styles.heroDate}
+              maxFontSizeMultiplier={FONT_SCALE_CAPS.body}
+            >
+              {formatVietnamFullDate()}
+            </Text>
+          </View>
+
+          <View style={styles.heroBackdropWrap} pointerEvents="none">
+            <EditorialIllustration
+              id="hero_rice_terrace"
+              width={isNarrow ? 172 : 196}
+              style={styles.heroBackdropImage}
+            />
+          </View>
+        </View>
+
+        {isInitialHeroLoading ? (
+          <View style={[styles.nutritionRow, isNarrow && styles.nutritionRowNarrow]}>
+            <View
+              style={[
+                styles.ringSkeleton,
+                {
+                  width: ringSize,
+                  height: ringSize,
+                  borderRadius: ringSize / 2,
+                },
+              ]}
+            />
+            <View style={styles.rightCol}>
+              <View style={styles.skeletonKcalBlock}>
+                <View style={styles.skeletonLabel} />
+                <View style={styles.skeletonNumber} />
+                <View style={styles.skeletonBar} />
+              </View>
+              <View style={styles.macroRow}>
+                {[0, 1, 2].map((idx) => (
+                  <View key={idx} style={styles.macroCol}>
+                    <View style={styles.skeletonMacroLabel} />
+                    <View style={styles.skeletonMacroVal} />
+                    <View style={styles.skeletonMacroBar} />
+                  </View>
+                ))}
+              </View>
+            </View>
+          </View>
+        ) : (
+          <Pressable
+            style={({ pressed }) => [
+              styles.nutritionRow,
+              isNarrow && styles.nutritionRowNarrow,
+              pressed && styles.heroPressed,
+            ]}
+            onPress={toggleEatenMode}
+            accessibilityRole="button"
+            accessibilityLabel="Chạm để đổi chế độ xem dinh dưỡng hôm nay"
+          >
+            {/* Cột trái (~42%): CalorieRing */}
+            <View style={[styles.ringCol, { width: ringSize }]}>
+              <CalorieRing
+                consumed={vm.consumedKcal}
+                target={vm.hasTarget ? vm.targetKcal : 0}
+                size={ringSize}
+                strokeWidth={ringStroke}
+                displayMode={vm.ringDisplayMode}
+                overThresholdKcal={DEFAULT_OVER_TARGET_KCAL}
+              />
+            </View>
+
+            {/* Cột phải (~58%): Đã nạp + thanh tiến độ kcal + 3 macro Đạm, Tinh bột, Chất béo */}
+            <View style={styles.rightCol}>
+              <View style={styles.kcalBlock}>
+                <Text
+                  style={styles.kcalHeading}
+                  numberOfLines={1}
+                  maxFontSizeMultiplier={FONT_SCALE_CAPS.tight}
+                >
+                  {vm.rightHeading}
+                </Text>
+
+                <View style={styles.kcalValueRow}>
+                  <Text
+                    style={[
+                      styles.kcalPrimary,
+                      TABULAR_NUMS,
+                      showEatenMode && vm.isOverTarget && styles.kcalPrimaryOver,
+                    ]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.82}
+                    maxFontSizeMultiplier={FONT_SCALE_CAPS.tight}
+                  >
+                    {vm.rightPrimaryValue}
+                  </Text>
+                  {vm.rightTargetSuffix ? (
+                    <Text
+                      style={[styles.kcalSuffix, TABULAR_NUMS]}
+                      numberOfLines={1}
+                      maxFontSizeMultiplier={FONT_SCALE_CAPS.tight}
+                    >
+                      {vm.rightTargetSuffix}
+                    </Text>
+                  ) : null}
+                </View>
+
+                <MacroProgressBar
+                  kind="kcal"
+                  current={vm.consumedKcal}
+                  target={vm.targetKcal}
+                  height={6}
+                  fillColorOverride={vm.isOverTarget ? COLORS.overTarget : undefined}
+                />
+              </View>
+
+              <View style={[styles.macroRow, isNarrow && styles.macroRowNarrow]}>
+                {vm.macros.map((macro) => (
+                  <View key={macro.kind} style={styles.macroCol}>
+                    <MacroProgressBar
+                      kind={macro.kind}
+                      label={macro.label}
+                      valueText={macro.valueText}
+                      current={macro.current}
+                      target={macro.target}
+                      height={5}
+                    />
+                  </View>
+                ))}
+              </View>
+            </View>
+          </Pressable>
+        )}
+      </View>
+
+      {/* Khu vực Ăn lại nhanh */}
       {middleSlot}
 
-      {/* Nhật ký hôm nay dạng Accordion thu gọn */}
+      {/* Nhật ký bữa ăn */}
       <View style={styles.mealsSection}>
         <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>Hôm nay</Text>
-          <Text style={[styles.sectionCount, TABULAR_NUMS]}>
-            {meals.length} bữa
+          <Text
+            style={TYPOGRAPHY.sectionTitle}
+            maxFontSizeMultiplier={FONT_SCALE_CAPS.control}
+          >
+            Nhật ký bữa ăn
           </Text>
+          {!loading || meals.length > 0 ? (
+            <Text
+              style={[styles.sectionCount, TABULAR_NUMS]}
+              maxFontSizeMultiplier={FONT_SCALE_CAPS.tight}
+            >
+              {meals.length} bữa
+            </Text>
+          ) : null}
         </View>
 
         {loading && meals.length === 0 ? (
-          <View style={styles.emptyCard}>
-            <Text style={styles.emptyText}>Đang tải...</Text>
+          <View style={styles.mealsList}>
+            {[0, 1].map((idx) => (
+              <SurfaceCard key={idx} variant="default" padding="md" style={styles.mealSkeletonCard}>
+                <View style={styles.mealSkeletonThumb} />
+                <View style={styles.mealSkeletonLines}>
+                  <View style={styles.mealSkeletonTitle} />
+                  <View style={styles.mealSkeletonSub} />
+                </View>
+                <View style={styles.mealSkeletonKcal} />
+              </SurfaceCard>
+            ))}
           </View>
+        ) : initialLoadFailed && meals.length === 0 ? (
+          <SurfaceCard variant="default" padding="lg" style={styles.failedMealsCard}>
+            <Text
+              style={styles.failedMealsText}
+              maxFontSizeMultiplier={FONT_SCALE_CAPS.body}
+            >
+              Chưa tải được nhật ký bữa ăn. Kéo xuống hoặc chạm "Thử lại" phía trên.
+            </Text>
+          </SurfaceCard>
         ) : meals.length === 0 ? (
-          <View style={styles.emptyCard}>
-            <Text style={styles.emptyText}>Chưa có bữa ăn nào hôm nay</Text>
-          </View>
+          <EmptyStateCard
+            illustration={<CategoryIllustration category="meal" size={52} />}
+            title="Chưa có bữa ăn hôm nay"
+            description="Chạm thanh bên dưới để nói, nhập món ăn hoặc chụp nhãn dinh dưỡng."
+          />
         ) : (
           <View style={styles.mealsList}>
-            {meals.map((meal) => {
-              const isExpanded = Boolean(expandedMeals[meal.id]);
-              const hasAiEstimate = meal.meal_log_items.some(
-                (it) => it.source === 'ai_estimate' || it.flags.includes('ai_estimate'),
-              );
-              const slotLabel = meal.meal_slot
-                ? `Bữa ${MEAL_SLOT_LABELS[meal.meal_slot].toLowerCase()}`
-                : 'Bữa ăn';
-              const timeLabel = formatVietnamTime(meal.eaten_at);
-
-              return (
-                <Pressable
-                  key={meal.id}
-                  style={styles.mealCard}
-                  onPress={() => toggleMeal(meal.id)}
-                >
-                  <View style={styles.mealHeader}>
-                    <View style={styles.mealTitleRow}>
-                      <Text style={styles.mealSlot}>{slotLabel}</Text>
-                      {timeLabel ? (
-                        <Text style={[styles.mealTime, TABULAR_NUMS]}>
-                          {timeLabel}
-                        </Text>
-                      ) : null}
-                      {hasAiEstimate ? (
-                        <View style={styles.aiDot} />
-                      ) : null}
-                    </View>
-
-                    <View style={styles.mealRight}>
-                      <Text style={[styles.mealKcal, TABULAR_NUMS]}>
-                        {formatViNumber(meal.total_kcal)}
-                      </Text>
-                      <ExpandChevron expanded={isExpanded} />
-                    </View>
-                  </View>
-
-                  <Text style={[styles.mealMacros, TABULAR_NUMS]}>
-                    Đạm {Math.round(meal.total_protein_g)}g · TB{' '}
-                    {Math.round(meal.total_carb_g)}g · Béo{' '}
-                    {Math.round(meal.total_fat_g)}g
-                  </Text>
-
-                  {isExpanded ? (
-                    <View style={styles.mealItemsList}>
-                      {meal.meal_log_items.map((item) => {
-                        const isEst =
-                          item.source === 'ai_estimate' ||
-                          item.flags.includes('ai_estimate');
-                        const portionSuffix = item.grams
-                          ? ` · ${Math.round(item.grams)}g`
-                          : item.portion_fraction
-                            ? ` · ${Math.round(item.portion_fraction * 100)}% nồi`
-                            : '';
-                        return (
-                          <View key={item.id} style={styles.mealItemRow}>
-                            <Text style={styles.mealItemName} numberOfLines={1}>
-                              {item.display_name}
-                              {portionSuffix}
-                              {isEst ? ' ✦' : ''}
-                            </Text>
-                            <Text style={[styles.mealItemKcal, TABULAR_NUMS]}>
-                              {Math.round(item.kcal)}
-                            </Text>
-                          </View>
-                        );
-                      })}
-                    </View>
-                  ) : null}
-                </Pressable>
-              );
-            })}
+            {meals.map((meal) => (
+              <MealLogCard
+                key={meal.id}
+                meal={meal}
+                isExpanded={Boolean(expandedMeals[meal.id])}
+                onToggle={toggleMeal}
+              />
+            ))}
           </View>
         )}
       </View>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   wrapper: {
-    gap: 18,
+    gap: SPACE.xl,
   },
-  heroCard: {
-    backgroundColor: COLORS.surface,
-    borderRadius: RADII.hero,
-    padding: 20,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    ...CARD_SHADOW,
+  heroSection: {
+    gap: SPACE.md + 2,
   },
-  heroTop: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
+  heroHeaderRow: {
+    position: 'relative',
+    minHeight: 62,
+    justifyContent: 'center',
+    paddingTop: 2,
+    paddingBottom: 4,
   },
-  heroLeft: {
+  heroTitleWrap: {
+    zIndex: 2,
+    maxWidth: '62%',
     gap: 2,
   },
-  heroNumber: {
-    fontSize: 40,
-    fontWeight: '800',
-    color: COLORS.ink,
-    lineHeight: 46,
-    letterSpacing: -0.8,
-  },
-  heroCaption: {
+  heroDate: {
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: '500',
+    lineHeight: 18,
     color: COLORS.inkMuted,
   },
-  heroRight: {
-    alignItems: 'flex-end',
-    gap: 6,
+  heroBackdropWrap: {
+    position: 'absolute',
+    right: -16,
+    top: -16,
+    zIndex: 0,
   },
-  pctPill: {
-    borderRadius: RADII.pill,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+  heroBackdropImage: {
+    opacity: 0.94,
   },
-  pctPillActive: {
-    backgroundColor: COLORS.brandSoft,
+  nutritionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACE.lg,
+    paddingVertical: 2,
   },
-  pctPillDone: {
-    backgroundColor: COLORS.brand,
+  nutritionRowNarrow: {
+    gap: SPACE.md,
   },
-  pctPillText: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: COLORS.brandDark,
+  heroPressed: {
+    opacity: 0.92,
   },
-  pctPillTextDone: {
-    color: '#FFFFFF',
+  ringCol: {
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  heroSubRatio: {
+  rightCol: {
+    flex: 1,
+    gap: 14,
+    justifyContent: 'center',
+  },
+  kcalBlock: {
+    gap: 5,
+  },
+  kcalHeading: {
     fontSize: 12,
     fontWeight: '600',
-    color: COLORS.inkSubtle,
+    lineHeight: 16,
+    color: COLORS.inkMuted,
   },
-  mainTrack: {
-    height: 10,
-    borderRadius: RADII.pill,
-    backgroundColor: COLORS.surfaceSubtle,
-    overflow: 'hidden',
-    marginTop: 16,
+  kcalValueRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    flexWrap: 'wrap',
+    gap: 4,
   },
-  mainFill: {
-    height: '100%',
-    borderRadius: RADII.pill,
+  kcalPrimary: {
+    fontSize: 20,
+    fontWeight: '800',
+    lineHeight: 25,
+    letterSpacing: -0.3,
+    color: COLORS.ink,
+  },
+  kcalPrimaryOver: {
+    color: COLORS.overTarget,
+  },
+  kcalSuffix: {
+    fontSize: 12.5,
+    fontWeight: '500',
+    lineHeight: 17,
+    color: COLORS.inkMuted,
+    flexShrink: 1,
   },
   macroRow: {
     flexDirection: 'row',
-    gap: 12,
-    marginTop: 18,
+    gap: 10,
+  },
+  macroRowNarrow: {
+    gap: 6,
   },
   macroCol: {
     flex: 1,
-    gap: 4,
+    minWidth: 0,
   },
-  macroLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.inkMuted,
+  // Hero Skeleton
+  ringSkeleton: {
+    borderWidth: 12,
+    borderColor: COLORS.surfaceSubtle,
+    backgroundColor: 'transparent',
   },
-  macroValue: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: COLORS.ink,
+  skeletonKcalBlock: {
+    gap: 8,
   },
-  macroTrack: {
+  skeletonLabel: {
+    width: 56,
+    height: 11,
+    borderRadius: 6,
+    backgroundColor: COLORS.surfaceSubtle,
+  },
+  skeletonNumber: {
+    width: 132,
+    height: 18,
+    borderRadius: 8,
+    backgroundColor: COLORS.surfaceSubtle,
+  },
+  skeletonBar: {
+    width: '100%',
     height: 6,
     borderRadius: RADII.pill,
-    overflow: 'hidden',
-    marginTop: 2,
+    backgroundColor: COLORS.surfaceSubtle,
   },
-  macroFill: {
-    height: '100%',
+  skeletonMacroLabel: {
+    width: '70%',
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: COLORS.surfaceSubtle,
+    marginBottom: 4,
+  },
+  skeletonMacroVal: {
+    width: '55%',
+    height: 13,
+    borderRadius: 6,
+    backgroundColor: COLORS.surfaceSubtle,
+    marginBottom: 5,
+  },
+  skeletonMacroBar: {
+    width: '100%',
+    height: 5,
     borderRadius: RADII.pill,
+    backgroundColor: COLORS.surfaceSubtle,
   },
+  // Nhật ký bữa ăn
   mealsSection: {
-    gap: 10,
+    gap: SPACE.sm + 2,
   },
   sectionHeader: {
     flexDirection: 'row',
@@ -388,104 +662,230 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 2,
   },
-  sectionTitle: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: COLORS.ink,
-  },
   sectionCount: {
-    fontSize: 12,
+    fontSize: 12.5,
     fontWeight: '600',
     color: COLORS.inkMuted,
   },
-  emptyCard: {
-    backgroundColor: COLORS.surface,
-    borderRadius: RADII.card,
-    paddingVertical: 20,
-    paddingHorizontal: 16,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    alignItems: 'center',
-  },
-  emptyText: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: COLORS.inkSubtle,
-  },
   mealsList: {
-    gap: 8,
+    gap: 10,
   },
   mealCard: {
-    backgroundColor: COLORS.surface,
-    borderRadius: RADII.card,
-    paddingHorizontal: 16,
-    paddingVertical: 13,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    gap: 4,
+    overflow: 'hidden',
   },
-  mealHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  mealTitleRow: {
+  mealRowBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    minHeight: 72,
+    gap: 12,
+  },
+  mealRowPressed: {
+    backgroundColor: COLORS.illustrationBg,
+  },
+  mealThumbWrap: {
+    width: 48,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  itemCountBadge: {
+    position: 'absolute',
+    right: -3,
+    bottom: -2,
+    minWidth: 18,
+    height: 18,
+    paddingHorizontal: 4,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.forest,
+    borderWidth: 1.5,
+    borderColor: COLORS.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  itemCountBadgeText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: COLORS.inkOnForest,
+    lineHeight: 12,
+  },
+  mealMidCol: {
+    flex: 1,
+    gap: 3,
+    minWidth: 0,
+  },
+  mealTitleLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    flexWrap: 'wrap',
   },
   mealSlot: {
     fontSize: 15,
     fontWeight: '700',
+    lineHeight: 20,
     color: COLORS.ink,
   },
   mealTime: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.inkSubtle,
+    fontSize: 12.5,
+    fontWeight: '500',
+    lineHeight: 17,
+    color: COLORS.inkMuted,
   },
-  aiDot: {
+  aiEstimateDot: {
     width: 7,
     height: 7,
     borderRadius: 4,
-    backgroundColor: COLORS.amber,
+    backgroundColor: COLORS.warning,
   },
-  mealRight: {
+  mealSummaryRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 6,
+  },
+  mealItemSummary: {
+    flexShrink: 1,
+    fontSize: 13,
+    fontWeight: '500',
+    lineHeight: 18,
+    color: COLORS.inkSecondary,
+  },
+  extraItemsPill: {
+    flexShrink: 0,
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.surfaceSubtle,
+  },
+  extraItemsText: {
+    fontSize: 11,
+    fontWeight: '700',
+    lineHeight: 15,
+    color: COLORS.inkSecondary,
+  },
+  mealRightCol: {
+    flexShrink: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
   mealKcal: {
-    fontSize: 16,
+    flexShrink: 0,
+    fontSize: 14.5,
     fontWeight: '800',
+    lineHeight: 20,
     color: COLORS.ink,
   },
-  mealMacros: {
+  mealExpandedBody: {
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    paddingBottom: 12,
+    borderTopWidth: BORDER_WIDTH.hairline,
+    borderTopColor: COLORS.divider,
+    gap: 10,
+  },
+  mealMacroLine: {
     fontSize: 12,
-    fontWeight: '500',
+    fontWeight: '600',
+    lineHeight: 17,
     color: COLORS.inkMuted,
   },
   mealItemsList: {
-    marginTop: 8,
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.surfaceSubtle,
-    gap: 6,
+    gap: 8,
   },
   mealItemRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
     gap: 10,
   },
-  mealItemName: {
-    fontSize: 13,
-    color: COLORS.inkSecondary,
+  mealItemInfo: {
     flex: 1,
+    gap: 2,
+    minWidth: 0,
+  },
+  mealItemNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  mealItemName: {
+    fontSize: 13.5,
+    fontWeight: '600',
+    lineHeight: 19,
+    color: COLORS.ink,
+    flexShrink: 1,
+  },
+  mealItemPortion: {
+    fontSize: 12,
+    fontWeight: '500',
+    lineHeight: 16,
+    color: COLORS.inkMuted,
+  },
+  aiBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.warningSoft,
+    borderWidth: BORDER_WIDTH.hairline,
+    borderColor: COLORS.warningBorder,
+  },
+  aiBadgeText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    lineHeight: 13,
+    color: COLORS.warningText,
   },
   mealItemKcal: {
     fontSize: 13,
     fontWeight: '700',
+    lineHeight: 18,
+    color: COLORS.inkSecondary,
+  },
+  // Meal Skeleton
+  mealSkeletonCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  mealSkeletonThumb: {
+    width: 48,
+    height: 48,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.surfaceSubtle,
+  },
+  mealSkeletonLines: {
+    flex: 1,
+    gap: 7,
+  },
+  mealSkeletonTitle: {
+    width: '48%',
+    height: 13,
+    borderRadius: 6,
+    backgroundColor: COLORS.surfaceSubtle,
+  },
+  mealSkeletonSub: {
+    width: '72%',
+    height: 11,
+    borderRadius: 6,
+    backgroundColor: COLORS.surfaceSubtle,
+  },
+  mealSkeletonKcal: {
+    width: 56,
+    height: 14,
+    borderRadius: 6,
+    backgroundColor: COLORS.surfaceSubtle,
+  },
+  failedMealsCard: {
+    alignItems: 'center',
+  },
+  failedMealsText: {
+    fontSize: 13,
+    fontWeight: '500',
+    lineHeight: 19,
     color: COLORS.inkMuted,
+    textAlign: 'center',
   },
 });
