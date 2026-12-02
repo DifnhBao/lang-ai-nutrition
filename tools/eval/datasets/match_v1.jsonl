@@ -38,3 +38,17 @@
 {"id": "m38", "query": "khoai lan luoc", "state": "cooked", "expected_food_id": "4e2f4344-afb6-5a16-ade3-16805a305482", "expected_name_vi": "Khoai lang luộc", "tags": ["typo"]}
 {"id": "m39", "query": "ca basaa", "state": "raw", "expected_food_id": "069442db-65a1-521e-a060-2d0a6d2a4113", "expected_name_vi": "Cá basa phi lê", "tags": ["typo"]}
 {"id": "m40", "query": "dau phu ran", "state": "cooked", "expected_food_id": "20cf0d41-2733-5563-b161-ee0efcab3d20", "expected_name_vi": "Đậu phụ chiên", "tags": ["typo", "regional"]}
+{"id": "m41", "query": "UC GA PHI LE", "state": "raw", "expected_food_id": "e22f663c-3299-5082-8d74-bba7f623a021", "expected_name_vi": "Ức gà phi lê", "tags": ["receipt_abbrev"]}
+{"id": "m42", "query": "DUI TOI GA NHAP KHAU", "state": "raw", "expected_food_id": "745756db-ecb3-56c6-8233-76332f5ded64", "expected_name_vi": "Đùi gà có xương", "tags": ["receipt_abbrev"]}
+{"id": "m43", "query": "XA LACH LOLO XANH", "state": "raw", "expected_food_id": "63e9fc5a-e3f6-5617-be41-0c76293e18b6", "expected_name_vi": "Xà lách", "tags": ["receipt_abbrev"]}
+{"id": "m44", "query": "NGO RI", "state": "raw", "expected_food_id": "e75d7851-e29d-57b5-b224-88f635a340fc", "expected_name_vi": "Ngò rí", "tags": ["receipt_abbrev"]}
+{"id": "m45", "query": "BAU SAO", "state": "raw", "expected_food_id": "12005e5b-94b5-5251-a710-c84d44f15c7e", "expected_name_vi": "Bầu", "tags": ["receipt_abbrev"]}
+{"id": "m46", "query": "KHO QUA", "state": "raw", "expected_food_id": "76df76e2-b85e-5dfe-8527-bac85c05f018", "expected_name_vi": "Khổ qua", "tags": ["receipt_abbrev"]}
+{"id": "m47", "query": "NAC DAM HEO", "state": "raw", "expected_food_id": "61baa6be-4c8e-5f29-bf41-85ec6954a97f", "expected_name_vi": "Thịt nạc vai heo", "tags": ["receipt_abbrev"]}
+{"id": "m48", "query": "CHANH KHONG HAT", "state": "raw", "expected_food_id": "7c85d9ed-9d12-5a1e-91f2-d22a264fdd06", "expected_name_vi": "Chanh tươi", "tags": ["receipt_abbrev"]}
+{"id": "m49", "query": "mướp đắng", "state": "raw", "expected_food_id": "76df76e2-b85e-5dfe-8527-bac85c05f018", "expected_name_vi": "Khổ qua", "tags": ["regional"]}
+{"id": "m50", "query": "rau mùi", "state": "raw", "expected_food_id": "e75d7851-e29d-57b5-b224-88f635a340fc", "expected_name_vi": "Ngò rí", "tags": ["regional"]}
+{"id": "m51", "query": "bí xanh", "state": "raw", "expected_food_id": "53042756-ba48-5424-ada6-2f47c5d58e65", "expected_name_vi": "Bí đao", "tags": ["regional"]}
+{"id": "m52", "query": "bí ngô", "state": "raw", "expected_food_id": "85c6d187-ae9c-5938-81f0-a46effa2ea98", "expected_name_vi": "Bí đỏ", "tags": ["regional"]}
+{"id": "m53", "query": "đậu cô ve", "state": "raw", "expected_food_id": "27fd2310-592b-5cd5-8b23-d2704df5192b", "expected_name_vi": "Đậu que", "tags": ["regional"]}
+{"id": "m54", "query": "nấm enoki", "state": "raw", "expected_food_id": "06c79522-ff54-5bef-b879-10d00459a278", "expected_name_vi": "Nấm kim châm", "tags": ["semantic"]}

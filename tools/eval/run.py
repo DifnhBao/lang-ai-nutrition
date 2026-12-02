@@ -357,26 +357,41 @@ def run_parse_suite(
             temp_pot_id = str(pot_resp.json()["pot_id"])
 
         try:
-            resp = client.post(
-                f"{supabase_url.rstrip('/')}/functions/v1/parse",
-                headers={
-                    "apikey": anon_key,
-                    "Authorization": f"Bearer {jwt}",
-                    "Content-Type": "application/json",
-                    "Idempotency-Key": str(uuid.uuid4()),
-                },
-                json={
-                    "input": input_payload,
-                    "hint": row.get("hint", default_hint),
-                    "client_time": now_iso,
-                    "tz": "Asia/Ho_Chi_Minh",
-                },
-            )
-            if resp.status_code >= 400:
+            payload: dict[str, Any] | None = None
+            max_attempts = 4
+            for attempt in range(1, max_attempts + 1):
+                resp = client.post(
+                    f"{supabase_url.rstrip('/')}/functions/v1/parse",
+                    headers={
+                        "apikey": anon_key,
+                        "Authorization": f"Bearer {jwt}",
+                        "Content-Type": "application/json",
+                        "Idempotency-Key": str(uuid.uuid4()),
+                    },
+                    json={
+                        "input": input_payload,
+                        "hint": row.get("hint", default_hint),
+                        "client_time": now_iso,
+                        "tz": "Asia/Ho_Chi_Minh",
+                    },
+                )
+                if resp.status_code < 400:
+                    payload = resp.json()
+                    break
+                is_transient = resp.status_code in (429, 500, 502, 503, 504) and (
+                    "503" in resp.text or "UNAVAILABLE" in resp.text or resp.status_code != 500
+                )
+                if is_transient and attempt < max_attempts:
+                    wait_s = 3 * attempt
+                    print(
+                        f"  [retry {attempt}/{max_attempts - 1}] {sample_id}: HTTP {resp.status_code} tạm thời, chờ {wait_s}s..."
+                    )
+                    time.sleep(wait_s)
+                    continue
                 raise RuntimeError(
                     f"/functions/v1/parse lỗi cho {sample_id} (HTTP {resp.status_code}): {resp.text}"
                 )
-            payload = resp.json()
+            assert payload is not None
         finally:
             if temp_pot_id:
                 client.delete(
