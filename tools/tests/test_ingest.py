@@ -43,15 +43,26 @@ class TestIngestTools(unittest.TestCase):
         foods, aliases, food_map = load_foods_csv(DATA_DIR / "foods_v1.csv")
         units = load_portion_units_csv(DATA_DIR / "portion_units_v1.csv", food_map)
 
-        # Yêu cầu 60-80 thực phẩm cho M1
+        # Chiến lược cuốn chiếu v1: 60-300 thực phẩm (M1 khởi tạo 80, M6 bồi đắp nhóm rau củ)
         self.assertGreaterEqual(len(foods), 60)
-        self.assertLessEqual(len(foods), 80)
+        self.assertLessEqual(len(foods), 300)
         self.assertGreater(len(aliases), len(foods))
         self.assertGreater(len(units), 40)
 
-        # Kiểm tra các từ địa phương quan trọng có mặt trong aliases
+        # Kiểm tra các từ địa phương & viết tắt hóa đơn quan trọng có mặt trong aliases
         alias_norms = {vn_norm(a["alias"]) for a in aliases}
-        for required in ["ba roi", "hot vit", "dau hu", "dua leo", "bot ngot"]:
+        for required in [
+            "ba roi",
+            "hot vit",
+            "dau hu",
+            "dua leo",
+            "bot ngot",
+            "xa lach lolo xanh",
+            "dau bap",
+            "ngo ri",
+            "kho qua",
+            "bau sao",
+        ]:
             self.assertIn(required, alias_norms)
 
 

@@ -62,9 +62,9 @@ Sữa đậu nành có đường,packaged,na,54,2.8,7.2,1.6,0.4,1.000,,,,200,1 h
 Sữa đậu nành không đường,packaged,na,33,3.2,1.6,1.6,0.4,1.000,,,,200,1 hộp (200ml),usda,FDC-175215,0.95,sữa đậu nành ít đường|fami không đường,SUA DAU NANH KD,SUA DAU NANH KD
 Whey protein,packaged,na,400,80.0,10.0,4.5,0,1.000,,,,30,1 muỗng (30g),usda,FDC-173177,0.95,whey|đạm whey|sữa whey|whey isolate|whey gold,,
 Bơ đậu phộng,packaged,na,588,25.1,20.0,50.4,6.0,1.000,,,,15,1 thìa (15g),usda,FDC-172470,1.00,bơ lạc|peanut butter,BO DAU PHONG,BO DAU PHONG
-Rau muống sống,ingredient,raw,25,3.2,2.5,0,1.0,0.800,0.850,,,,,vn_fct,VN-V01,1.00,rau muống|rau muống cọng,RAU MUONG,RAU MUONG
+Rau muống sống,ingredient,raw,25,3.2,2.5,0,1.0,0.800,0.850,,,,,vn_fct,VN-V01,1.00,rau muống|rau muống cọng|rau muống hạt,RAU MUONG|RAU MUONG CONG|RAU MUONG HAT,RAU MUONG
 Rau muống luộc,ingredient,cooked,28,3.4,2.8,0,1.2,1.000,0.850,Rau muống sống,,,,vn_fct,VN-V01C,0.95,rau muống chín|đĩa rau muống luộc,,
-Cải thìa sống,ingredient,raw,16,1.5,2.2,0.2,1.0,0.850,0.850,,,,,vn_fct,VN-V02,1.00,cải thìa|cải chip|cải chíp|cải bẹ trắng,CAI THIA|CAI CHIP,CAI THIA
+Cải thìa sống,ingredient,raw,16,1.5,2.2,0.2,1.0,0.850,0.850,,,,,vn_fct,VN-V02,1.00,cải thìa|cải chip|cải chíp|cải bẹ trắng,CAI THIA|CAI CHIP|CAI THIA XANH,CAI THIA
 Cải thìa luộc,ingredient,cooked,18,1.7,2.4,0.2,1.1,1.000,0.850,Cải thìa sống,,,,vn_fct,VN-V02C,0.95,cải thìa chín|cải chip luộc,,
 Bông cải xanh sống,ingredient,raw,34,2.8,6.6,0.4,2.6,0.780,0.900,,,,,usda,FDC-170379,1.00,bông cải xanh|súp lơ xanh|broccoli,BONG CAI XANH|SUP LO XANH,BONG CAI XANH
 Bông cải xanh luộc,ingredient,cooked,35,2.4,7.2,0.4,3.3,1.000,0.900,Bông cải xanh sống,,,,usda,FDC-169967,1.00,súp lơ xanh luộc|bông cải xanh hấp,,
@@ -72,6 +72,24 @@ Cải ngọt sống,ingredient,raw,17,1.8,2.2,0.2,1.2,0.850,0.850,,,,,vn_fct,VN-
 Cải ngọt luộc,ingredient,cooked,20,2.0,2.5,0.2,1.3,1.000,0.850,Cải ngọt sống,,,,vn_fct,VN-V03C,0.95,cải ngọt chín|rau cải ngọt luộc,,
 Cà chua,ingredient,raw,20,0.6,4.2,0,1.2,0.950,,,,,,vn_fct,VN-V04,1.00,quả cà chua|cà chua bi,CA CHUA|CA CHUA BI,CA CHUA
 Dưa chuột,ingredient,raw,16,0.8,3.0,0.1,0.7,0.900,,,,,,vn_fct,VN-V05,1.00,dưa leo|trái dưa leo,DUA LEO|DUA CHUOT,DUA LEO|DUA CHUOT
+Xà lách,ingredient,raw,15,1.4,2.9,0.2,1.3,0.850,,,,,,usda,FDC-169248,1.00,rau xà lách|xà lách lolo|xà lách lolo xanh|xà lách mỡ|xà lách thủy canh,XA LACH|XA LACH LOLO|XA LACH LOLO XANH|XA LACH MO|XA LACH THUY CANH,XA LACH|XA LACH LOLO
+Đậu bắp,ingredient,raw,33,1.9,7.5,0.2,3.2,0.880,0.900,,,,,usda,FDC-169260,1.00,trái đậu bắp|quả đậu bắp|đậu bắp tươi,DAU BAP|DAU BAP TUOI,DAU BAP
+Khổ qua,ingredient,raw,17,1.0,3.7,0.2,2.8,0.800,0.880,,,,,vn_fct,VN-V06,1.00,mướp đắng|trái khổ qua|khổ qua xanh,KHO QUA|KHO QUA XANH|MUOP DANG,KHO QUA|MUOP DANG
+Bầu,ingredient,raw,14,0.6,3.4,0,0.5,0.800,0.880,,,,,vn_fct,VN-V07,1.00,bầu sao|quả bầu|trái bầu|bầu xanh,BAU SAO|BAU XANH|BAU,BAU|BAU SAO
+Bí đao,ingredient,raw,13,0.4,3.0,0.2,2.9,0.780,0.880,,,,,vn_fct,VN-V08,1.00,bí xanh|bí đao xanh|trái bí đao,BI DAO|BI XANH|BI DAO XANH,BI DAO|BI XANH
+Bí đỏ,ingredient,raw,26,1.0,6.5,0.1,0.5,0.800,0.900,,,,,vn_fct,VN-V09,1.00,bí ngô|bí đỏ hồ lô|bí đỏ tròn,BI DO|BI DO HO LO|BI NGO,BI DO|BI NGO
+Hành lá,ingredient,raw,32,1.8,7.3,0.2,2.6,0.850,,,,,,usda,FDC-170005,1.00,hành hoa|hành xanh|hành tươi,HANH LA|HANH LA TUOI,HANH LA
+Ngò rí,ingredient,raw,23,2.1,3.7,0.5,2.8,0.850,,,,,,usda,FDC-169997,1.00,rau mùi|mùi ta|ngò ta|rau ngò|ngò,NGO RI|RAU MUI|NGO TA,NGO RI|RAU MUI
+Ngò gai,ingredient,raw,30,2.0,5.8,0.4,2.5,0.850,,,,,,vn_fct,VN-V10,0.95,mùi tàu|rau ngò gai|ngò om|rau om,NGO GAI|RAU OM|NGO OM,NGO GAI|RAU OM
+Cà rốt,ingredient,raw,41,0.9,9.6,0.2,2.8,0.850,0.900,,,,,usda,FDC-170393,1.00,củ cà rốt|cà rốt Đà Lạt,CA ROT|CA ROT DA LAT,CA ROT
+Khoai tây,ingredient,raw,77,2.0,17.5,0.1,2.2,0.850,0.950,,,,,usda,FDC-170026,1.00,củ khoai tây|khoai tây Đà Lạt|khoai tây vàng,KHOAI TAY|KHOAI TAY DA LAT|KHOAI TAY VANG,KHOAI TAY
+Su su,ingredient,raw,19,0.8,4.5,0.1,1.7,0.850,0.880,,,,,usda,FDC-170497,1.00,quả su su|trái su su|su su xanh,SU SU|SU SU XANH,SU SU
+Mướp hương,ingredient,raw,20,1.2,4.4,0.2,1.0,0.800,0.850,,,,,vn_fct,VN-V11,1.00,mướp|trái mướp|quả mướp|mướp khía,MUOP HUONG|MUOP|MUOP KHIA,MUOP HUONG|MUOP
+Đậu que,ingredient,raw,31,1.8,7.0,0.2,2.7,0.900,0.900,,,,,usda,FDC-169961,1.00,đậu cô ve|đậu cove|đậu đũa,DAU QUE|DAU CO VE|DAU DUA,DAU QUE|DAU CO VE
+Giá đỗ,ingredient,raw,30,3.0,5.9,0.2,1.8,1.000,0.850,,,,,usda,FDC-169960,1.00,giá sống|giá đậu xanh|rau giá,GIA DO|GIA DAU XANH|GIA SONG,GIA DO|GIA
+Nấm kim châm,ingredient,raw,37,2.7,7.8,0.3,2.7,0.850,0.800,,,,,usda,FDC-168436,1.00,nấm kim châm Hàn Quốc|nấm enoki,NAM KIM CHAM|NAM KIM CHAM HQ,NAM KIM CHAM
+Chanh tươi,ingredient,raw,30,0.7,10.5,0.2,2.8,0.700,,,,,,usda,FDC-168155,1.00,chanh|chanh không hạt|chanh giấy|quả chanh|trái chanh,CHANH KHONG HAT|CHANH TUOI|CHANH GIAY|CHANH,CHANH|CHANH KHONG HAT
+Hành tây,ingredient,raw,40,1.1,9.3,0.1,1.7,0.880,0.850,,,,,usda,FDC-170000,1.00,củ hành tây|hành tây trắng|hành tây Đà Lạt,HANH TAY|HANH TAY DA LAT|CU HANH TAY,HANH TAY
 Dầu ăn thực vật,ingredient,na,900,0,0,100.0,0,1.000,,,,10,1 thìa (10g),vn_fct,VN-O01,1.00,dầu ăn|dầu thực vật|dầu đậu nành|dầu hướng dương|dầu cooking,DAU AN|DAU DAU NANH|DAU THUC VAT,DAU AN
 Nước mắm,ingredient,na,40,8.0,1.5,0,0,1.000,,,,10,1 thìa (10g),vn_fct,VN-S01,0.95,mắm|nước mắm cốt|nước mắm nam ngư,NUOC MAM,NUOC MAM
 Nước tương,ingredient,na,53,8.1,4.9,0.1,0.8,1.000,,,,10,1 thìa (10g),usda,FDC-174277,0.95,xì dầu|tương đậu nành,NUOC TUONG|XI DAU,NUOC TUONG

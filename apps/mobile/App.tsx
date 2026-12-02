@@ -21,12 +21,12 @@ import { COLORS, RADII } from './src/theme/tokens';
 import { ConnectionCheckScreen } from './src/screens/ConnectionCheckScreen';
 import { HomeScreen } from './src/screens/HomeScreen';
 import { LoginScreen } from './src/screens/LoginScreen';
+import { PantryScreen } from './src/screens/PantryScreen';
 import { PotsScreen } from './src/screens/PotsScreen';
 import { ProfileScreen } from './src/screens/ProfileScreen';
 
-// Cấu trúc tab thuần TypeScript (không cài native navigation).
-// M4: Hôm nay | Nồi | Hồ sơ; M6 sẽ thêm 'pantry' (Tủ đồ).
-type TabId = 'home' | 'pots' | 'profile';
+// Cấu trúc 4 tab thuần TypeScript (không cài native navigation): Hôm nay | Nồi | Tủ đồ | Hồ sơ.
+type TabId = 'home' | 'pots' | 'pantry' | 'profile';
 
 interface TabConfig {
   id: TabId;
@@ -36,6 +36,7 @@ interface TabConfig {
 const TABS: ReadonlyArray<TabConfig> = [
   { id: 'home', label: 'Hôm nay' },
   { id: 'pots', label: 'Nồi' },
+  { id: 'pantry', label: 'Tủ đồ' },
   { id: 'profile', label: 'Hồ sơ' },
 ];
 
@@ -80,6 +81,33 @@ function TabGlyph({ id, active }: { id: TabId; active: boolean }) {
             ]}
           />
           <View style={[styles.glyphPotHandle, { backgroundColor: color }]} />
+        </View>
+      </View>
+    );
+  }
+  if (id === 'pantry') {
+    return (
+      <View style={styles.glyphBox}>
+        <View
+          style={[
+            styles.glyphPantryBox,
+            {
+              borderColor: color,
+              backgroundColor: active ? COLORS.brandSoft : 'transparent',
+            },
+          ]}
+        >
+          <View
+            style={[
+              styles.glyphPantryTopDoor,
+              { borderBottomColor: color },
+            ]}
+          >
+            <View style={[styles.glyphPantryHandle, { backgroundColor: color }]} />
+          </View>
+          <View style={styles.glyphPantryBottomDoor}>
+            <View style={[styles.glyphPantryHandle, { backgroundColor: color }]} />
+          </View>
         </View>
       </View>
     );
@@ -145,6 +173,7 @@ export default function App() {
   const [visitedTabs, setVisitedTabs] = useState<Record<TabId, boolean>>({
     home: true,
     pots: false,
+    pantry: false,
     profile: false,
   });
   const [showDebugScreen, setShowDebugScreen] = useState(false);
@@ -159,6 +188,8 @@ export default function App() {
   const [homeRefreshTick, setHomeRefreshTick] = useState(0);
   const [potsRefreshTick, setPotsRefreshTick] = useState(0);
   const [potsInitialToast, setPotsInitialToast] = useState<string | null>(null);
+  const [pantryRefreshTick, setPantryRefreshTick] = useState(0);
+  const [pantryInitialToast, setPantryInitialToast] = useState<string | null>(null);
   const keyboardHeight = useKeyboardHeight();
 
   useEffect(() => {
@@ -177,7 +208,7 @@ export default function App() {
         setProfile(null);
         setProfileLoaded(false);
         setActiveTab('home');
-        setVisitedTabs({ home: true, pots: false, profile: false });
+        setVisitedTabs({ home: true, pots: false, pantry: false, profile: false });
         setShowDebugScreen(false);
       }
     });
@@ -235,6 +266,45 @@ export default function App() {
     setHomeRefreshTick((n) => n + 1);
   }, []);
 
+  const handlePantrySavedFromHome = useCallback(
+    (info: { insertedCount: number; aliasesLearned: number }) => {
+      setPantryRefreshTick((n) => n + 1);
+      const aliasNote =
+        info.aliasesLearned > 0
+          ? ` · Đã nhớ ${info.aliasesLearned} viết tắt`
+          : '';
+      setPantryInitialToast(
+        `Đã thêm ${info.insertedCount} món vào Tủ đồ${aliasNote}`,
+      );
+      switchTab('pantry');
+    },
+    [switchTab],
+  );
+
+  const handleMealLoggedFromPantry = useCallback(() => {
+    setHomeRefreshTick((n) => n + 1);
+  }, []);
+
+  const handleCustomFoodSaved = useCallback(() => {
+    setHomeRefreshTick((n) => n + 1);
+  }, []);
+
+  const handleClearPotsInitialToast = useCallback(() => {
+    setPotsInitialToast(null);
+  }, []);
+
+  const handleClearPantryInitialToast = useCallback(() => {
+    setPantryInitialToast(null);
+  }, []);
+
+  const handleGoToHome = useCallback(() => {
+    switchTab('home');
+  }, [switchTab]);
+
+  const handleGoToProfile = useCallback(() => {
+    switchTab('profile');
+  }, [switchTab]);
+
   const topInset = Platform.OS === 'android' ? (RNStatusBar.currentHeight ?? 24) : 44;
 
   return (
@@ -263,9 +333,10 @@ export default function App() {
                   profile={profile}
                   profileLoaded={profileLoaded}
                   refreshTick={homeRefreshTick}
-                  onGoToProfile={() => switchTab('profile')}
+                  onGoToProfile={handleGoToProfile}
                   onPotCreated={handlePotCreated}
                   onPotConsumed={handlePotConsumed}
+                  onPantrySaved={handlePantrySavedFromHome}
                 />
               </View>
 
@@ -277,9 +348,29 @@ export default function App() {
                     userId={session.user.id}
                     refreshTick={potsRefreshTick}
                     initialToast={potsInitialToast}
-                    onClearInitialToast={() => setPotsInitialToast(null)}
+                    onClearInitialToast={handleClearPotsInitialToast}
                     onMealLoggedFromPot={handleMealLoggedFromPot}
-                    onGoToHome={() => switchTab('home')}
+                    onGoToHome={handleGoToHome}
+                  />
+                </View>
+              ) : null}
+
+              {visitedTabs.pantry ? (
+                <View
+                  style={[
+                    styles.tabPane,
+                    activeTab !== 'pantry' && styles.tabPaneHidden,
+                  ]}
+                >
+                  <PantryScreen
+                    userId={session.user.id}
+                    profile={profile}
+                    refreshTick={pantryRefreshTick}
+                    initialToast={pantryInitialToast}
+                    onClearInitialToast={handleClearPantryInitialToast}
+                    onPotCreated={handlePotCreated}
+                    onMealLoggedFromPantry={handleMealLoggedFromPantry}
+                    onCustomFoodSaved={handleCustomFoodSaved}
                   />
                 </View>
               ) : null}
@@ -421,6 +512,29 @@ const styles = StyleSheet.create({
     borderBottomLeftRadius: 4,
     borderBottomRightRadius: 4,
     marginHorizontal: 1,
+  },
+  glyphPantryBox: {
+    width: 14,
+    height: 17,
+    borderRadius: 3,
+    borderWidth: 1.8,
+    overflow: 'hidden',
+  },
+  glyphPantryTopDoor: {
+    height: 6,
+    borderBottomWidth: 1.5,
+    justifyContent: 'center',
+    paddingLeft: 2,
+  },
+  glyphPantryBottomDoor: {
+    flex: 1,
+    justifyContent: 'center',
+    paddingLeft: 2,
+  },
+  glyphPantryHandle: {
+    width: 1.8,
+    height: 3.5,
+    borderRadius: 1,
   },
   glyphUserHead: {
     width: 8,

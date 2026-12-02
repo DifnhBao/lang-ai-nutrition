@@ -16,13 +16,16 @@ import type {
 import {
   commitCustomFoodRpc,
   commitMealRpc,
+  commitPantryRpc,
   commitPotRpc,
   DEFAULT_TZ,
   fetchActivePots,
+  fetchDefaultOilFood,
   fetchTodayMeals,
   getVietnamDateKey,
   parseAudioMeal,
   parseImageLabel,
+  parseImageReceipt,
   parseTextMeal,
   readCachedQuickRepeat,
   refreshQuickRepeatItems,
@@ -32,6 +35,10 @@ import {
 } from '../lib/api';
 import { deleteTempAudioFile, readAudioAsBase64 } from '../lib/audio';
 import { deleteTempImageFile } from '../lib/media';
+import {
+  buildCookDraftFromReceiptItems,
+  type EditableReceiptItem,
+} from '../lib/pantryDraft';
 import { COLORS, formatVietnamShortDate, RADII } from '../theme/tokens';
 import { useKeyboardHeight } from '../lib/useKeyboardHeight';
 import { CaptureBar } from '../components/CaptureBar';
@@ -42,6 +49,10 @@ import {
 import { DaySummary } from '../components/DaySummary';
 import { LabelConfirmCard } from '../components/LabelConfirmCard';
 import { QuickRepeatList } from '../components/QuickRepeatList';
+import {
+  ReceiptConfirmCard,
+  type SaveReceiptToPantryPayload,
+} from '../components/ReceiptConfirmCard';
 import {
   CameraCaptureModal,
   type CameraCaptureResult,
@@ -55,6 +66,7 @@ interface HomeScreenProps {
   onGoToProfile: () => void;
   onPotCreated: (info: { potName: string; defaultOilUpdated: boolean }) => void;
   onPotConsumed: () => void;
+  onPantrySaved: (info: { insertedCount: number; aliasesLearned: number }) => void;
 }
 
 const EMPTY_SUMMARY: TodaySummaryData = {
@@ -71,6 +83,7 @@ export function HomeScreen({
   onGoToProfile,
   onPotCreated,
   onPotConsumed,
+  onPantrySaved,
 }: HomeScreenProps) {
   const [summary, setSummary] = useState<TodaySummaryData>(EMPTY_SUMMARY);
   const [activePots, setActivePots] = useState<PotWithIngredients[]>([]);
@@ -85,12 +98,19 @@ export function HomeScreen({
   const [pendingInputKind, setPendingInputKind] = useState<'text' | 'audio'>('text');
   const [savingMeal, setSavingMeal] = useState(false);
 
-  // Luồng chụp nhãn dinh dưỡng (M5)
+  // Luồng chụp ảnh: Nhãn dinh dưỡng (M5) & Tem / Hóa đơn (M6)
   const [cameraVisible, setCameraVisible] = useState(false);
   const [parsingLabel, setParsingLabel] = useState(false);
   const [pendingLabelParse, setPendingLabelParse] = useState<ParseResponse | null>(null);
-  const [pendingImageUri, setPendingImageUri] = useState<string | null>(null);
   const [savingLabel, setSavingLabel] = useState(false);
+
+  const [parsingReceipt, setParsingReceipt] = useState(false);
+  const [pendingReceiptParse, setPendingReceiptParse] = useState<ParseResponse | null>(
+    null,
+  );
+  const [savingReceipt, setSavingReceipt] = useState(false);
+
+  const [pendingImageUri, setPendingImageUri] = useState<string | null>(null);
 
   const pendingAudioUriRef = useRef<string | null>(null);
   const pendingImageUriRef = useRef<string | null>(null);
@@ -322,6 +342,36 @@ export function HomeScreen({
 
     const runId = ++activeLabelRunIdRef.current;
     setErrorMsg(null);
+
+    if (capture.hint === 'receipt') {
+      setPendingReceiptParse(null);
+      setParsingReceipt(true);
+      try {
+        const result = await parseImageReceipt(
+          capture.base64,
+          capture.mime,
+          profile?.tz ?? DEFAULT_TZ,
+        );
+        if (activeLabelRunIdRef.current !== runId) {
+          cleanupPendingImage();
+          return;
+        }
+        setPendingReceiptParse(result);
+      } catch (err) {
+        cleanupPendingImage();
+        if (activeLabelRunIdRef.current === runId) {
+          setErrorMsg(
+            err instanceof Error ? err.message : 'Không đọc được hóa đơn. Vui lòng thử lại.',
+          );
+        }
+      } finally {
+        if (activeLabelRunIdRef.current === runId) {
+          setParsingReceipt(false);
+        }
+      }
+      return;
+    }
+
     setPendingLabelParse(null);
     setParsingLabel(true);
 
@@ -352,6 +402,53 @@ export function HomeScreen({
       if (activeLabelRunIdRef.current === runId) {
         setParsingLabel(false);
       }
+    }
+  };
+
+  const handleCancelReceiptConfirm = () => {
+    if (savingReceipt) return;
+    activeLabelRunIdRef.current += 1;
+    setParsingReceipt(false);
+    setPendingReceiptParse(null);
+    cleanupPendingImage();
+  };
+
+  const handleSaveReceiptToPantry = async (payload: SaveReceiptToPantryPayload) => {
+    setSavingReceipt(true);
+    setErrorMsg(null);
+    try {
+      const res = await commitPantryRpc({
+        store: payload.store,
+        items: payload.items,
+      });
+      setPendingReceiptParse(null);
+      cleanupPendingImage();
+      onPantrySaved({
+        insertedCount: res.inserted_count,
+        aliasesLearned: res.aliases_learned,
+      });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Lỗi lưu vào Tủ đồ.');
+    } finally {
+      setSavingReceipt(false);
+    }
+  };
+
+  const handleCookNowFromReceipt = async (rows: EditableReceiptItem[]) => {
+    setPendingReceiptParse(null);
+    cleanupPendingImage();
+    setErrorMsg(null);
+    try {
+      const oilFood = await fetchDefaultOilFood().catch(() => null);
+      const draft = buildCookDraftFromReceiptItems({
+        rows,
+        defaultOilG: profile?.default_oil_g ?? 10,
+        oilFood,
+      });
+      setPendingInputKind('text');
+      setPendingParse(draft);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Không mở được thẻ tạo Nồi.');
     }
   };
 
@@ -474,7 +571,7 @@ export function HomeScreen({
 
       {/* Thanh nhập liệu đa phương thức neo đáy ngay vùng ngón cái */}
       <CaptureBar
-        loading={parsing || parsingLabel}
+        loading={parsing || parsingLabel || parsingReceipt}
         onSubmitText={handleSubmitText}
         onVoiceCaptured={(cap) => void handleVoiceCaptured(cap)}
         onVoiceShortTap={() => setStatusToast('Đoạn ghi âm quá ngắn')}
@@ -482,9 +579,10 @@ export function HomeScreen({
         onOpenCamera={() => setCameraVisible(true)}
       />
 
-      {/* Modal chụp ảnh nhãn dinh dưỡng (M5) */}
+      {/* Modal chụp ảnh nhãn dinh dưỡng & tem cân / hóa đơn */}
       <CameraCaptureModal
         visible={cameraVisible}
+        initialMode="label"
         onClose={() => setCameraVisible(false)}
         onCaptured={(cap) => void handleImageCaptured(cap)}
       />
@@ -498,6 +596,18 @@ export function HomeScreen({
         saving={savingLabel}
         onCancel={handleCancelLabelConfirm}
         onSave={(food) => void handleSaveConfirmedLabel(food)}
+      />
+
+      {/* Thẻ xác nhận hóa đơn / tem cân -> Tủ đồ hoặc Nấu Nồi luôn */}
+      <ReceiptConfirmCard
+        visible={parsingReceipt || pendingReceiptParse !== null}
+        loading={parsingReceipt}
+        parseResult={pendingReceiptParse}
+        imageUri={pendingImageUri}
+        saving={savingReceipt}
+        onCancel={handleCancelReceiptConfirm}
+        onSaveToPantry={(payload) => void handleSaveReceiptToPantry(payload)}
+        onCookNow={(rows) => void handleCookNowFromReceipt(rows)}
       />
 
       {/* Thẻ xác nhận dạng Bottom Sheet (hỗ trợ Bữa ăn, Nấu Nồi, Ăn từ Nồi, Phân rã món ghép) */}

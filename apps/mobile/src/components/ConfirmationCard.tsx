@@ -70,12 +70,14 @@ const POT_QUICK_FRACTIONS: ReadonlyArray<{ label: string; value: number }> = [
   { label: '1/4', value: 0.25 },
 ];
 
+const EMPTY_ACTIVE_POTS: ReadonlyArray<PotWithIngredients> = [];
+
 export function ConfirmationCard({
   visible,
   loading = false,
   inputKind = 'text',
   parseResult,
-  activePots = [],
+  activePots = EMPTY_ACTIVE_POTS,
   saving,
   onCancel,
   onSave,
@@ -366,6 +368,15 @@ export function ConfirmationCard({
       !isPotRow &&
       (row.source === 'ai_estimate' || row.flags.includes('ai_estimate'));
     const isLowConf = row.flags.includes('low_confidence');
+    const selectedCandidate =
+      !isPotRow && row.selectedFoodId
+        ? row.candidates.find((c) => c.food_id === row.selectedFoodId)
+        : undefined;
+    const showPantryBadge =
+      !isPotRow &&
+      !isOilRow &&
+      (Boolean(selectedCandidate?.in_pantry) ||
+        row.candidates.slice(0, 3).some((c) => c.in_pantry));
     const expanded = Boolean(expandedRows[row.localId]);
 
     const stepDelta = isOilRow ? 5 : 50;
@@ -459,8 +470,13 @@ export function ConfirmationCard({
             </View>
           </View>
 
-          {(isAiEstimate || isLowConf) ? (
+          {(showPantryBadge || isAiEstimate || isLowConf) ? (
             <View style={styles.flagRow}>
+              {showPantryBadge ? (
+                <View style={styles.pantryPill}>
+                  <Text style={styles.pantryPillText}>Trong Tủ đồ</Text>
+                </View>
+              ) : null}
               {isAiEstimate ? (
                 <View style={styles.aiPill}>
                   <Text style={styles.aiPillText}>✦ AI ước tính</Text>
@@ -624,6 +640,7 @@ export function ConfirmationCard({
                             numberOfLines={1}
                           >
                             {cand.name_vi} · {cand.per_100g.kcal}
+                            {cand.in_pantry ? ' · Trong Tủ đồ' : ''}
                           </Text>
                         </Pressable>
                       );
@@ -1242,8 +1259,22 @@ const styles = StyleSheet.create({
   },
   flagRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 6,
     marginTop: 2,
+  },
+  pantryPill: {
+    backgroundColor: COLORS.brandSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandBorder,
+    borderRadius: RADII.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  pantryPillText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.brandDark,
   },
   aiPill: {
     backgroundColor: '#FEF3C7',
