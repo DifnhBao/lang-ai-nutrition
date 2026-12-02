@@ -14,27 +14,47 @@ import type {
   CommitMealItemInput,
 } from '../shared/schemas/rpc';
 import {
+  buildCommitMealPayload,
   commitCustomFoodRpc,
   commitMealRpc,
   commitPantryRpc,
   commitPotRpc,
+  createClientUuid,
   DEFAULT_TZ,
   fetchActivePots,
   fetchDefaultOilFood,
   fetchTodayMeals,
   getVietnamDateKey,
+  isNetworkFailureError,
   parseAudioMeal,
   parseImageLabel,
   parseImageReceipt,
   parseTextMeal,
   readCachedQuickRepeat,
   refreshQuickRepeatItems,
+  submitCommitMealPayload,
   type PotWithIngredients,
   type QuickRepeatItem,
   type TodaySummaryData,
 } from '../lib/api';
 import { deleteTempAudioFile, readAudioAsBase64 } from '../lib/audio';
+import { submitEvalSample } from '../lib/evalUpload';
 import { deleteTempImageFile } from '../lib/media';
+import {
+  clearFailedOutboxJobs,
+  enqueueCommitMealJob,
+  enqueueParseAudioJob,
+  enqueueParseImageJob,
+  enqueueParseTextJob,
+  getOutboxSummary,
+  isDeviceOnline,
+  removeOutboxJobAndMedia,
+  retryFailedOutboxJobs,
+  subscribeOutboxEvents,
+  syncOutbox,
+  type OutboxReviewDraft,
+  type OutboxSummary,
+} from '../lib/outbox';
 import {
   buildCookDraftFromReceiptItems,
   type EditableReceiptItem,
@@ -48,6 +68,7 @@ import {
 } from '../components/ConfirmationCard';
 import { DaySummary } from '../components/DaySummary';
 import { LabelConfirmCard } from '../components/LabelConfirmCard';
+import { PendingDraftsBanner } from '../components/PendingDraftsBanner';
 import { QuickRepeatList } from '../components/QuickRepeatList';
 import {
   ReceiptConfirmCard,
@@ -63,6 +84,7 @@ interface HomeScreenProps {
   profile: Profile | null;
   profileLoaded: boolean;
   refreshTick: number;
+  captureFocusSignal?: number;
   onGoToProfile: () => void;
   onPotCreated: (info: { potName: string; defaultOilUpdated: boolean }) => void;
   onPotConsumed: () => void;
@@ -75,11 +97,19 @@ const EMPTY_SUMMARY: TodaySummaryData = {
   totals: { kcal: 0, protein_g: 0, carb_g: 0, fat_g: 0 },
 };
 
+const EMPTY_OUTBOX: OutboxSummary = {
+  needsReview: [],
+  queuedCount: 0,
+  processingCount: 0,
+  failedJobs: [],
+};
+
 export function HomeScreen({
   userId,
   profile,
   profileLoaded,
   refreshTick,
+  captureFocusSignal = 0,
   onGoToProfile,
   onPotCreated,
   onPotConsumed,
@@ -93,9 +123,12 @@ export function HomeScreen({
   const [quickItems, setQuickItems] = useState<QuickRepeatItem[]>([]);
   const [quickBusyKey, setQuickBusyKey] = useState<string | null>(null);
 
+  const [outboxSummary, setOutboxSummary] = useState<OutboxSummary>(EMPTY_OUTBOX);
+
   const [parsing, setParsing] = useState(false);
   const [pendingParse, setPendingParse] = useState<ParseResponse | null>(null);
   const [pendingInputKind, setPendingInputKind] = useState<'text' | 'audio'>('text');
+  const [pendingIsSyntheticDraft, setPendingIsSyntheticDraft] = useState(false);
   const [savingMeal, setSavingMeal] = useState(false);
 
   // Luồng chụp ảnh: Nhãn dinh dưỡng (M5) & Tem / Hóa đơn (M6)
@@ -114,6 +147,9 @@ export function HomeScreen({
 
   const pendingAudioUriRef = useRef<string | null>(null);
   const pendingImageUriRef = useRef<string | null>(null);
+  const pendingTextInputRef = useRef<string | null>(null);
+  const activeOutboxDraftRef = useRef<OutboxReviewDraft | null>(null);
+
   const activeParseRunIdRef = useRef(0);
   const activeLabelRunIdRef = useRef(0);
   const hasLoadedOnceRef = useRef(false);
@@ -122,27 +158,59 @@ export function HomeScreen({
   const [statusToast, setStatusToast] = useState<string | null>(null);
   const keyboardHeight = useKeyboardHeight();
 
-  const cleanupPendingAudio = useCallback(() => {
-    if (pendingAudioUriRef.current) {
-      deleteTempAudioFile(pendingAudioUriRef.current);
-      pendingAudioUriRef.current = null;
+  const refreshOutbox = useCallback(async () => {
+    try {
+      const next = await getOutboxSummary(userId);
+      setOutboxSummary(next);
+    } catch {
+      // Bỏ qua lỗi đọc SQLite tạm thời
     }
+  }, [userId]);
+
+  const cleanupPendingAudio = useCallback(() => {
+    // Chỉ tự xóa tệp cache tạm; tệp bền vững của Outbox sẽ được xóa qua removeOutboxJobAndMedia
+    if (pendingAudioUriRef.current && !activeOutboxDraftRef.current) {
+      deleteTempAudioFile(pendingAudioUriRef.current);
+    }
+    pendingAudioUriRef.current = null;
+    pendingTextInputRef.current = null;
   }, []);
 
   const cleanupPendingImage = useCallback(() => {
-    if (pendingImageUriRef.current) {
+    if (pendingImageUriRef.current && !activeOutboxDraftRef.current) {
       deleteTempImageFile(pendingImageUriRef.current);
-      pendingImageUriRef.current = null;
     }
+    pendingImageUriRef.current = null;
     setPendingImageUri(null);
+  }, []);
+
+  const finishActiveOutboxDraft = useCallback(async () => {
+    const draft = activeOutboxDraftRef.current;
+    activeOutboxDraftRef.current = null;
+    pendingAudioUriRef.current = null;
+    pendingImageUriRef.current = null;
+    pendingTextInputRef.current = null;
+    setPendingImageUri(null);
+    if (draft) {
+      await removeOutboxJobAndMedia(draft.job.id).catch(() => undefined);
+    }
   }, []);
 
   useEffect(() => {
     return () => {
-      cleanupPendingAudio();
-      cleanupPendingImage();
+      // Khi unmount chỉ dọn tệp tạm không thuộc hàng đợi bền vững Outbox
+      if (!activeOutboxDraftRef.current) {
+        if (pendingAudioUriRef.current) {
+          deleteTempAudioFile(pendingAudioUriRef.current);
+          pendingAudioUriRef.current = null;
+        }
+        if (pendingImageUriRef.current) {
+          deleteTempImageFile(pendingImageUriRef.current);
+          pendingImageUriRef.current = null;
+        }
+      }
     };
-  }, [cleanupPendingAudio, cleanupPendingImage]);
+  }, []);
 
   useEffect(() => {
     if (!statusToast) return;
@@ -170,7 +238,17 @@ export function HomeScreen({
         setActivePots(pots);
         hasLoadedOnceRef.current = true;
       } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : 'Lỗi tải dữ liệu.');
+        // Nếu đang offline mà đã có cache nhanh, không làm ồn giao diện
+        const online = await isDeviceOnline();
+        if (online || !hasLoadedOnceRef.current) {
+          setErrorMsg(
+            online
+              ? err instanceof Error
+                ? err.message
+                : 'Lỗi tải dữ liệu.'
+              : 'Đang offline · dữ liệu mới sẽ lưu vào hàng đợi.',
+          );
+        }
       } finally {
         setLoadingToday(false);
         setRefreshing(false);
@@ -189,21 +267,64 @@ export function HomeScreen({
       });
     }
     void loadData(hasLoadedOnceRef.current ? 'silent' : 'initial');
+    void refreshOutbox();
     return () => {
       active = false;
     };
-  }, [userId, loadData, refreshTick]);
+  }, [userId, loadData, refreshTick, refreshOutbox]);
+
+  // Lắng nghe sự kiện từ SQLite Outbox worker (cập nhật banner + tự làm mới HomeScreen khi Ăn lại offline đồng bộ xong)
+  useEffect(() => {
+    return subscribeOutboxEvents((ev) => {
+      if (ev.type === 'changed' || ev.type === 'draft_ready') {
+        void refreshOutbox();
+      }
+      if (ev.type === 'meal_synced') {
+        setStatusToast(
+          ev.deduplicated
+            ? 'Đã đồng bộ bữa ăn offline'
+            : `Đã đồng bộ offline · +${Math.round(ev.totalKcal)} kcal`,
+        );
+        void loadData('silent');
+        void refreshOutbox();
+      }
+    });
+  }, [loadData, refreshOutbox]);
 
   const handleSubmitText = async (text: string): Promise<boolean> => {
+    const trimmed = text.trim();
+    if (!trimmed) return false;
+
+    activeOutboxDraftRef.current = null;
     cleanupPendingAudio();
-    const runId = ++activeParseRunIdRef.current;
     setErrorMsg(null);
+
+    const tz = profile?.tz ?? DEFAULT_TZ;
+    const idempotencyKey = createClientUuid();
+    const online = await isDeviceOnline();
+
+    if (!online) {
+      try {
+        await enqueueParseTextJob({ userId, text: trimmed, tz, idempotencyKey });
+        setStatusToast('Đã lưu vào hàng đợi offline');
+        return true;
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error ? err.message : 'Không lưu được vào hàng đợi offline.',
+        );
+        return false;
+      }
+    }
+
+    const runId = ++activeParseRunIdRef.current;
+    pendingTextInputRef.current = trimmed;
     setPendingInputKind('text');
+    setPendingIsSyntheticDraft(false);
     setPendingParse(null);
     setParsing(true);
     try {
       const [result, pots] = await Promise.all([
-        parseTextMeal(text, profile?.tz ?? DEFAULT_TZ),
+        parseTextMeal(trimmed, tz, { idempotencyKey }),
         fetchActivePots(userId).catch(() => activePots),
       ]);
       if (activeParseRunIdRef.current !== runId) return false;
@@ -211,11 +332,21 @@ export function HomeScreen({
       setPendingParse(result);
       return true;
     } catch (err) {
-      if (activeParseRunIdRef.current === runId) {
-        setErrorMsg(
-          err instanceof Error ? err.message : 'Không phân tích được bữa ăn.',
-        );
+      if (activeParseRunIdRef.current !== runId) return false;
+      if (isNetworkFailureError(err)) {
+        try {
+          await enqueueParseTextJob({ userId, text: trimmed, tz, idempotencyKey });
+          pendingTextInputRef.current = null;
+          setErrorMsg(null);
+          setStatusToast('Đã lưu vào hàng đợi offline');
+          return true;
+        } catch {
+          // Rơi xuống hiển thị lỗi gốc bên dưới
+        }
       }
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Không phân tích được bữa ăn.',
+      );
       return false;
     } finally {
       if (activeParseRunIdRef.current === runId) {
@@ -225,12 +356,38 @@ export function HomeScreen({
   };
 
   const handleVoiceCaptured = async (capture: { uri: string; durationMs: number }) => {
+    activeOutboxDraftRef.current = null;
     cleanupPendingAudio();
+    setErrorMsg(null);
+
+    const tz = profile?.tz ?? DEFAULT_TZ;
+    const idempotencyKey = createClientUuid();
+    const online = await isDeviceOnline();
+
+    if (!online) {
+      try {
+        await enqueueParseAudioJob({
+          userId,
+          sourceUri: capture.uri,
+          mime: 'audio/mp4',
+          tz,
+          idempotencyKey,
+        });
+        setStatusToast('Đã lưu vào hàng đợi offline');
+      } catch (err) {
+        deleteTempAudioFile(capture.uri);
+        setErrorMsg(
+          err instanceof Error ? err.message : 'Không lưu được ghi âm offline.',
+        );
+      }
+      return;
+    }
+
     pendingAudioUriRef.current = capture.uri;
 
     const runId = ++activeParseRunIdRef.current;
-    setErrorMsg(null);
     setPendingInputKind('audio');
+    setPendingIsSyntheticDraft(false);
     setPendingParse(null);
     // Mở khung skeleton Thẻ xác nhận ngay khi thả nút để phản hồi tức thì
     setParsing(true);
@@ -238,11 +395,7 @@ export function HomeScreen({
     try {
       const encoded = await readAudioAsBase64(capture.uri);
       const [result, pots] = await Promise.all([
-        parseAudioMeal(
-          encoded.base64,
-          encoded.mime,
-          profile?.tz ?? DEFAULT_TZ,
-        ),
+        parseAudioMeal(encoded.base64, encoded.mime, tz, { idempotencyKey }),
         fetchActivePots(userId).catch(() => activePots),
       ]);
       if (activeParseRunIdRef.current !== runId) {
@@ -252,12 +405,31 @@ export function HomeScreen({
       setActivePots(pots);
       setPendingParse(result);
     } catch (err) {
-      cleanupPendingAudio();
-      if (activeParseRunIdRef.current === runId) {
-        setErrorMsg(
-          err instanceof Error ? err.message : 'Không xử lý được đoạn ghi âm.',
-        );
+      if (activeParseRunIdRef.current !== runId) {
+        cleanupPendingAudio();
+        return;
       }
+      if (isNetworkFailureError(err)) {
+        try {
+          await enqueueParseAudioJob({
+            userId,
+            sourceUri: capture.uri,
+            mime: 'audio/mp4',
+            tz,
+            idempotencyKey,
+          });
+          pendingAudioUriRef.current = null;
+          setErrorMsg(null);
+          setStatusToast('Đã lưu vào hàng đợi offline');
+          return;
+        } catch {
+          // Rơi xuống dọn tệp & báo lỗi
+        }
+      }
+      cleanupPendingAudio();
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Không xử lý được đoạn ghi âm.',
+      );
     } finally {
       if (activeParseRunIdRef.current === runId) {
         setParsing(false);
@@ -270,7 +442,12 @@ export function HomeScreen({
     activeParseRunIdRef.current += 1;
     setParsing(false);
     setPendingParse(null);
-    cleanupPendingAudio();
+    setPendingIsSyntheticDraft(false);
+    if (activeOutboxDraftRef.current) {
+      void finishActiveOutboxDraft();
+    } else {
+      cleanupPendingAudio();
+    }
   };
 
   const handleSaveConfirmedMeal = async (payload: {
@@ -289,7 +466,12 @@ export function HomeScreen({
         items: payload.items,
       });
       setPendingParse(null);
-      cleanupPendingAudio();
+      setPendingIsSyntheticDraft(false);
+      if (activeOutboxDraftRef.current) {
+        await finishActiveOutboxDraft();
+      } else {
+        cleanupPendingAudio();
+      }
       setStatusToast(`Đã lưu · +${Math.round(res.total_kcal)} kcal`);
       if (consumedPot) {
         onPotConsumed();
@@ -313,7 +495,12 @@ export function HomeScreen({
         ingredients: payload.ingredients,
       });
       setPendingParse(null);
-      cleanupPendingAudio();
+      setPendingIsSyntheticDraft(false);
+      if (activeOutboxDraftRef.current) {
+        await finishActiveOutboxDraft();
+      } else {
+        cleanupPendingAudio();
+      }
       const pots = await fetchActivePots(userId).catch(() => activePots);
       setActivePots(pots);
       onPotCreated({
@@ -336,34 +523,80 @@ export function HomeScreen({
 
   const handleImageCaptured = async (capture: CameraCaptureResult) => {
     setCameraVisible(false);
+    activeOutboxDraftRef.current = null;
     cleanupPendingImage();
+    setErrorMsg(null);
+
+    const tz = profile?.tz ?? DEFAULT_TZ;
+    const idempotencyKey = createClientUuid();
+    const jobType = capture.hint === 'receipt' ? 'parse_receipt' : 'parse_label';
+    const online = await isDeviceOnline();
+
+    if (!online) {
+      try {
+        await enqueueParseImageJob({
+          userId,
+          jobType,
+          sourceUri: capture.uri,
+          mime: capture.mime,
+          tz,
+          idempotencyKey,
+        });
+        setStatusToast('Đã lưu vào hàng đợi offline');
+      } catch (err) {
+        deleteTempImageFile(capture.uri);
+        setErrorMsg(
+          err instanceof Error ? err.message : 'Không lưu được ảnh vào hàng đợi offline.',
+        );
+      }
+      return;
+    }
+
     pendingImageUriRef.current = capture.uri;
     setPendingImageUri(capture.uri);
 
     const runId = ++activeLabelRunIdRef.current;
-    setErrorMsg(null);
 
     if (capture.hint === 'receipt') {
       setPendingReceiptParse(null);
       setParsingReceipt(true);
       try {
-        const result = await parseImageReceipt(
-          capture.base64,
-          capture.mime,
-          profile?.tz ?? DEFAULT_TZ,
-        );
+        const result = await parseImageReceipt(capture.base64, capture.mime, tz, {
+          idempotencyKey,
+        });
         if (activeLabelRunIdRef.current !== runId) {
           cleanupPendingImage();
           return;
         }
         setPendingReceiptParse(result);
       } catch (err) {
-        cleanupPendingImage();
-        if (activeLabelRunIdRef.current === runId) {
-          setErrorMsg(
-            err instanceof Error ? err.message : 'Không đọc được hóa đơn. Vui lòng thử lại.',
-          );
+        if (activeLabelRunIdRef.current !== runId) {
+          cleanupPendingImage();
+          return;
         }
+        if (isNetworkFailureError(err)) {
+          try {
+            await enqueueParseImageJob({
+              userId,
+              jobType: 'parse_receipt',
+              sourceUri: capture.uri,
+              mime: capture.mime,
+              tz,
+              idempotencyKey,
+            });
+            pendingImageUriRef.current = null;
+            setPendingImageUri(null);
+            setErrorMsg(null);
+            setStatusToast('Đã lưu vào hàng đợi offline');
+            return;
+          } catch {
+            // Rơi xuống dọn ảnh & báo lỗi
+          }
+        }
+        cleanupPendingImage();
+        setErrorMsg(
+          err instanceof Error ? err.message : 'Không đọc được hóa đơn. Vui lòng thử lại.',
+        );
       } finally {
         if (activeLabelRunIdRef.current === runId) {
           setParsingReceipt(false);
@@ -376,11 +609,9 @@ export function HomeScreen({
     setParsingLabel(true);
 
     try {
-      const result = await parseImageLabel(
-        capture.base64,
-        capture.mime,
-        profile?.tz ?? DEFAULT_TZ,
-      );
+      const result = await parseImageLabel(capture.base64, capture.mime, tz, {
+        idempotencyKey,
+      });
       if (activeLabelRunIdRef.current !== runId) {
         cleanupPendingImage();
         return;
@@ -392,12 +623,33 @@ export function HomeScreen({
       }
       setPendingLabelParse(result);
     } catch (err) {
-      cleanupPendingImage();
-      if (activeLabelRunIdRef.current === runId) {
-        setErrorMsg(
-          err instanceof Error ? err.message : 'Không đọc được nhãn dinh dưỡng.',
-        );
+      if (activeLabelRunIdRef.current !== runId) {
+        cleanupPendingImage();
+        return;
       }
+      if (isNetworkFailureError(err)) {
+        try {
+          await enqueueParseImageJob({
+            userId,
+            jobType: 'parse_label',
+            sourceUri: capture.uri,
+            mime: capture.mime,
+            tz,
+            idempotencyKey,
+          });
+          pendingImageUriRef.current = null;
+          setPendingImageUri(null);
+          setErrorMsg(null);
+          setStatusToast('Đã lưu vào hàng đợi offline');
+          return;
+        } catch {
+          // Rơi xuống dọn ảnh & báo lỗi
+        }
+      }
+      cleanupPendingImage();
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Không đọc được nhãn dinh dưỡng.',
+      );
     } finally {
       if (activeLabelRunIdRef.current === runId) {
         setParsingLabel(false);
@@ -410,7 +662,11 @@ export function HomeScreen({
     activeLabelRunIdRef.current += 1;
     setParsingReceipt(false);
     setPendingReceiptParse(null);
-    cleanupPendingImage();
+    if (activeOutboxDraftRef.current) {
+      void finishActiveOutboxDraft();
+    } else {
+      cleanupPendingImage();
+    }
   };
 
   const handleSaveReceiptToPantry = async (payload: SaveReceiptToPantryPayload) => {
@@ -422,7 +678,11 @@ export function HomeScreen({
         items: payload.items,
       });
       setPendingReceiptParse(null);
-      cleanupPendingImage();
+      if (activeOutboxDraftRef.current) {
+        await finishActiveOutboxDraft();
+      } else {
+        cleanupPendingImage();
+      }
       onPantrySaved({
         insertedCount: res.inserted_count,
         aliasesLearned: res.aliases_learned,
@@ -436,7 +696,11 @@ export function HomeScreen({
 
   const handleCookNowFromReceipt = async (rows: EditableReceiptItem[]) => {
     setPendingReceiptParse(null);
-    cleanupPendingImage();
+    if (activeOutboxDraftRef.current) {
+      await finishActiveOutboxDraft();
+    } else {
+      cleanupPendingImage();
+    }
     setErrorMsg(null);
     try {
       const oilFood = await fetchDefaultOilFood().catch(() => null);
@@ -446,6 +710,7 @@ export function HomeScreen({
         oilFood,
       });
       setPendingInputKind('text');
+      setPendingIsSyntheticDraft(true);
       setPendingParse(draft);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Không mở được thẻ tạo Nồi.');
@@ -457,7 +722,11 @@ export function HomeScreen({
     activeLabelRunIdRef.current += 1;
     setParsingLabel(false);
     setPendingLabelParse(null);
-    cleanupPendingImage();
+    if (activeOutboxDraftRef.current) {
+      void finishActiveOutboxDraft();
+    } else {
+      cleanupPendingImage();
+    }
   };
 
   const handleSaveConfirmedLabel = async (food: CommitCustomFoodInput) => {
@@ -466,7 +735,11 @@ export function HomeScreen({
     try {
       await commitCustomFoodRpc({ food });
       setPendingLabelParse(null);
-      cleanupPendingImage();
+      if (activeOutboxDraftRef.current) {
+        await finishActiveOutboxDraft();
+      } else {
+        cleanupPendingImage();
+      }
       const freshQuick = await refreshQuickRepeatItems(userId);
       setQuickItems(freshQuick);
       setStatusToast(`Đã lưu món riêng · ${food.name_vi}`);
@@ -477,41 +750,141 @@ export function HomeScreen({
     }
   };
 
+  // Mở mục `needs_review` đầu tiên từ PendingDraftsBanner sang đúng Thẻ xác nhận
+  const handleReviewNextDraft = () => {
+    const draft = outboxSummary.needsReview[0];
+    if (!draft) return;
+
+    setErrorMsg(null);
+    activeOutboxDraftRef.current = draft;
+
+    if (draft.jobType === 'parse_label') {
+      pendingImageUriRef.current = draft.mediaUri;
+      setPendingImageUri(draft.mediaUri);
+      setPendingLabelParse(draft.parseResult);
+      return;
+    }
+
+    if (draft.jobType === 'parse_receipt') {
+      pendingImageUriRef.current = draft.mediaUri;
+      setPendingImageUri(draft.mediaUri);
+      setPendingReceiptParse(draft.parseResult);
+      return;
+    }
+
+    setPendingInputKind(draft.jobType === 'parse_audio' ? 'audio' : 'text');
+    pendingAudioUriRef.current =
+      draft.jobType === 'parse_audio' ? draft.mediaUri : null;
+    pendingTextInputRef.current = draft.inputText;
+    setPendingIsSyntheticDraft(false);
+    setPendingParse(draft.parseResult);
+  };
+
+  // Loại B: Ăn lại 1 chạm hỗ trợ offline với p_client_id cố định chống ghi trùng
   const handleQuickLog = async (item: QuickRepeatItem) => {
     setErrorMsg(null);
     setQuickBusyKey(item.key);
+
+    const payload = buildCommitMealPayload({
+      inputKind: 'quick_repeat',
+      transcript: `${item.display_name} (${Math.round(item.grams)}g)`,
+      wasEdited: false,
+      items: [
+        {
+          food_id: item.food_id,
+          pot_id: null,
+          display_name: item.display_name,
+          raw_name: item.display_name,
+          state: item.state,
+          grams: item.grams,
+          portion_fraction: null,
+          kcal: item.kcal,
+          protein_g: item.protein_g,
+          carb_g: item.carb_g,
+          fat_g: item.fat_g,
+          source: item.source,
+          confidence: 1,
+          flags: [],
+        },
+      ],
+    });
+
     try {
-      const res = await commitMealRpc({
-        inputKind: 'quick_repeat',
-        transcript: `${item.display_name} (${Math.round(item.grams)}g)`,
-        wasEdited: false,
-        items: [
-          {
-            food_id: item.food_id,
-            pot_id: null,
-            display_name: item.display_name,
-            raw_name: item.display_name,
-            state: item.state,
-            grams: item.grams,
-            portion_fraction: null,
-            kcal: item.kcal,
-            protein_g: item.protein_g,
-            carb_g: item.carb_g,
-            fat_g: item.fat_g,
-            source: item.source,
-            confidence: 1,
-            flags: [],
-          },
-        ],
-      });
+      const online = await isDeviceOnline();
+      if (!online) {
+        await enqueueCommitMealJob({ userId, payload });
+        setStatusToast('Đã lưu offline · sẽ đồng bộ khi có mạng');
+        return;
+      }
+
+      const res = await submitCommitMealPayload(payload);
       setStatusToast(`+${Math.round(res.total_kcal)} kcal · ${item.display_name}`);
       const todayData = await fetchTodayMeals(userId);
       setSummary(todayData);
     } catch (err) {
+      if (isNetworkFailureError(err)) {
+        try {
+          await enqueueCommitMealJob({ userId, payload });
+          setStatusToast('Đã lưu offline · sẽ đồng bộ khi có mạng');
+          return;
+        } catch {
+          // Rơi xuống báo lỗi bên dưới
+        }
+      }
       setErrorMsg(err instanceof Error ? err.message : 'Lỗi ghi nhanh.');
     } finally {
       setQuickBusyKey(null);
     }
+  };
+
+  // Thu mẫu Eval chủ động (chỉ chạy khi user bấm nút "Đưa vào bộ eval")
+  const handleSubmitConfirmEval = async (
+    expected: Record<string, unknown>,
+    meta: { wasEdited: boolean },
+  ) => {
+    if (!pendingParse) return;
+    const isAudio = pendingInputKind === 'audio';
+    const notesParts: string[] = [];
+    if (activeOutboxDraftRef.current) notesParts.push('offline_outbox');
+    notesParts.push(meta.wasEdited ? 'user_edited' : 'confirmed_as_is');
+
+    await submitEvalSample({
+      userId,
+      sampleKind: isAudio ? 'audio' : 'text',
+      mediaUri: isAudio ? pendingAudioUriRef.current : null,
+      inputText: isAudio
+        ? pendingParse.transcript ?? null
+        : pendingTextInputRef.current ?? pendingParse.transcript ?? null,
+      rawAiOutput: pendingParse,
+      expected,
+      notes: notesParts.join(','),
+    });
+  };
+
+  const handleSubmitLabelEval = async (expected: Record<string, unknown>) => {
+    if (!pendingLabelParse) return;
+    await submitEvalSample({
+      userId,
+      sampleKind: 'image_label',
+      mediaUri: pendingImageUriRef.current,
+      inputText: null,
+      rawAiOutput: pendingLabelParse,
+      expected,
+      notes: activeOutboxDraftRef.current ? 'offline_outbox' : null,
+    });
+  };
+
+  const handleSubmitReceiptEval = async (expected: Record<string, unknown>) => {
+    if (!pendingReceiptParse) return;
+    await submitEvalSample({
+      userId,
+      sampleKind: 'image_receipt',
+      mediaUri: pendingImageUriRef.current,
+      inputText: null,
+      rawAiOutput: pendingReceiptParse,
+      expected,
+      notes: activeOutboxDraftRef.current ? 'offline_outbox' : null,
+    });
   };
 
   return (
@@ -529,11 +902,26 @@ export function HomeScreen({
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
-            onRefresh={() => void loadData('pull')}
+            onRefresh={() => {
+              void loadData('pull');
+              void syncOutbox(userId);
+            }}
             colors={[COLORS.brand]}
           />
         }
       >
+        {/* Banner 1 dòng hàng đợi offline / mục chờ xác nhận (M7 Outbox) */}
+        <PendingDraftsBanner
+          needsReviewCount={outboxSummary.needsReview.length}
+          queuedCount={outboxSummary.queuedCount}
+          processingCount={outboxSummary.processingCount}
+          failedCount={outboxSummary.failedJobs.length}
+          onReviewNext={handleReviewNextDraft}
+          onRetrySync={() => void syncOutbox(userId)}
+          onRetryFailed={() => void retryFailedOutboxJobs(userId)}
+          onClearFailed={() => void clearFailedOutboxJobs(userId)}
+        />
+
         {/* Gợi ý 1 dòng nếu chưa có hồ sơ */}
         {profileLoaded && !profile ? (
           <Pressable style={styles.setupBanner} onPress={onGoToProfile}>
@@ -572,6 +960,7 @@ export function HomeScreen({
       {/* Thanh nhập liệu đa phương thức neo đáy ngay vùng ngón cái */}
       <CaptureBar
         loading={parsing || parsingLabel || parsingReceipt}
+        focusSignal={captureFocusSignal}
         onSubmitText={handleSubmitText}
         onVoiceCaptured={(cap) => void handleVoiceCaptured(cap)}
         onVoiceShortTap={() => setStatusToast('Đoạn ghi âm quá ngắn')}
@@ -596,6 +985,7 @@ export function HomeScreen({
         saving={savingLabel}
         onCancel={handleCancelLabelConfirm}
         onSave={(food) => void handleSaveConfirmedLabel(food)}
+        onSubmitEval={handleSubmitLabelEval}
       />
 
       {/* Thẻ xác nhận hóa đơn / tem cân -> Tủ đồ hoặc Nấu Nồi luôn */}
@@ -608,6 +998,7 @@ export function HomeScreen({
         onCancel={handleCancelReceiptConfirm}
         onSaveToPantry={(payload) => void handleSaveReceiptToPantry(payload)}
         onCookNow={(rows) => void handleCookNowFromReceipt(rows)}
+        onSubmitEval={handleSubmitReceiptEval}
       />
 
       {/* Thẻ xác nhận dạng Bottom Sheet (hỗ trợ Bữa ăn, Nấu Nồi, Ăn từ Nồi, Phân rã món ghép) */}
@@ -622,6 +1013,7 @@ export function HomeScreen({
         onSave={(payload) => void handleSaveConfirmedMeal(payload)}
         onSavePot={(payload) => void handleSaveConfirmedPot(payload)}
         onSaveCustomFood={handleSaveCustomFood}
+        onSubmitEval={pendingIsSyntheticDraft ? undefined : handleSubmitConfirmEval}
       />
     </View>
   );

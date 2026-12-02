@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState, type ComponentRef } from 'react';
 import {
   ActivityIndicator,
   Keyboard,
@@ -17,6 +17,7 @@ import {
 
 interface CaptureBarProps {
   loading: boolean;
+  focusSignal?: number;
   onSubmitText: (text: string) => Promise<boolean>;
   onVoiceCaptured: (result: { uri: string; durationMs: number }) => void;
   onVoiceShortTap: () => void;
@@ -44,6 +45,7 @@ function CameraGlyph() {
  */
 export function CaptureBar({
   loading,
+  focusSignal = 0,
   onSubmitText,
   onVoiceCaptured,
   onVoiceShortTap,
@@ -52,10 +54,27 @@ export function CaptureBar({
 }: CaptureBarProps) {
   const [text, setText] = useState('');
   const [cancelSignal, setCancelSignal] = useState(0);
+  const [highlighted, setHighlighted] = useState(false);
   const [voiceState, setVoiceState] = useState<VoiceRecordingUiState>({
     isRecording: false,
     elapsedMs: 0,
   });
+  const inputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
+
+  useEffect(() => {
+    if (focusSignal <= 0) return;
+    setHighlighted(true);
+    const focusTimer = setTimeout(() => {
+      inputRef.current?.focus();
+    }, 180);
+    const clearHighlightTimer = setTimeout(() => {
+      setHighlighted(false);
+    }, 1800);
+    return () => {
+      clearTimeout(focusTimer);
+      clearTimeout(clearHighlightTimer);
+    };
+  }, [focusSignal]);
 
   const hasText = text.trim().length > 0;
   const canSendText = hasText && !loading;
@@ -75,6 +94,7 @@ export function CaptureBar({
       <View
         style={[
           styles.composer,
+          highlighted && !voiceState.isRecording && styles.composerHighlighted,
           voiceState.isRecording && styles.composerRecording,
         ]}
       >
@@ -118,6 +138,7 @@ export function CaptureBar({
             </Pressable>
 
             <TextInput
+              ref={inputRef}
               style={styles.input}
               placeholder="Hôm nay bạn ăn gì?"
               placeholderTextColor={COLORS.inkSubtle}
@@ -192,6 +213,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingLeft: 14,
     borderColor: COLORS.brand,
+    backgroundColor: COLORS.brandSoft,
+  },
+  composerHighlighted: {
+    borderColor: COLORS.brand,
+    borderWidth: 2,
     backgroundColor: COLORS.brandSoft,
   },
   cameraBtn: {

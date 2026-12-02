@@ -141,7 +141,51 @@ export interface ProfileUpsertInput {
   target_overridden: boolean;
   portion_prefs: { bat_com_g: number; [key: string]: number };
   default_oil_g: number;
+  reminder_times?: string[];
   tz?: string;
+}
+
+export class ApiRequestError extends Error {
+  readonly status?: number;
+  readonly isNetworkError: boolean;
+  readonly isRetryable: boolean;
+
+  constructor(
+    message: string,
+    opts: { status?: number; isNetworkError?: boolean; isRetryable?: boolean } = {},
+  ) {
+    super(message);
+    this.name = 'ApiRequestError';
+    this.status = opts.status;
+    this.isNetworkError = Boolean(opts.isNetworkError);
+    this.isRetryable = Boolean(opts.isRetryable);
+  }
+}
+
+/**
+ * Nhận diện lỗi do mất mạng / timeout / fetch thất bại để chuyển sang hàng đợi offline.
+ */
+export function isNetworkFailureError(err: unknown): boolean {
+  if (err instanceof ApiRequestError) {
+    return err.isNetworkError;
+  }
+  if (!err || typeof err !== 'object') return false;
+  const msg = String((err as { message?: unknown }).message ?? '').toLowerCase();
+  const name = String((err as { name?: unknown }).name ?? '').toLowerCase();
+  return (
+    name === 'aborterror' ||
+    msg.includes('network request failed') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('network error') ||
+    msg.includes('networkerror') ||
+    msg.includes('timed out') ||
+    msg.includes('timeout') ||
+    msg.includes('internet connection') ||
+    msg.includes('unable to resolve host') ||
+    msg.includes('socket') ||
+    msg.includes('econn') ||
+    msg.includes('offline')
+  );
 }
 
 function pad2(n: number): string {
@@ -265,6 +309,9 @@ export async function upsertUserProfile(
     target_overridden: input.target_overridden,
     portion_prefs: input.portion_prefs,
     default_oil_g: round1(input.default_oil_g),
+    ...(input.reminder_times !== undefined
+      ? { reminder_times: input.reminder_times }
+      : {}),
     tz: input.tz ?? DEFAULT_TZ,
   };
 
@@ -290,29 +337,40 @@ async function callParseEndpoint(
     | { kind: 'image'; media_b64: string; mime: 'image/jpeg' | 'image/png' | 'image/webp' },
   tz = DEFAULT_TZ,
   hint: ParseHint = 'auto',
+  idempotencyKey?: string,
 ): Promise<ParseResponse> {
   const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
   const accessToken = sessionData.session?.access_token;
   if (sessionErr || !accessToken) {
-    throw new Error('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+    throw new ApiRequestError(
+      'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
+      { status: 401, isNetworkError: false, isRetryable: false },
+    );
   }
 
-  const idempotencyKey = createClientUuid();
-  const resp = await fetch(`${SUPABASE_URL}/functions/v1/parse`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      apikey: SUPABASE_ANON_KEY,
-      'Content-Type': 'application/json',
-      'Idempotency-Key': idempotencyKey,
-    },
-    body: JSON.stringify({
-      input,
-      hint,
-      client_time: getVietnamIsoNow(),
-      tz,
-    }),
-  });
+  const key = idempotencyKey ?? createClientUuid();
+  let resp: Response;
+  try {
+    resp = await fetch(`${SUPABASE_URL}/functions/v1/parse`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        apikey: SUPABASE_ANON_KEY,
+        'Content-Type': 'application/json',
+        'Idempotency-Key': key,
+      },
+      body: JSON.stringify({
+        input,
+        hint,
+        client_time: getVietnamIsoNow(),
+        tz,
+      }),
+    });
+  } catch (err) {
+    const msg =
+      err instanceof Error ? err.message : 'Không có kết nối mạng tới máy chủ.';
+    throw new ApiRequestError(msg, { isNetworkError: true, isRetryable: true });
+  }
 
   const rawText = await resp.text();
   let json: unknown = null;
@@ -326,12 +384,21 @@ async function callParseEndpoint(
     const errMsg =
       (json as { error?: { message?: string } } | null)?.error?.message ??
       `Máy chủ trả lỗi HTTP ${resp.status}`;
-    throw new Error(errMsg);
+    const isRetryable = resp.status >= 500 || resp.status === 429 || resp.status === 408;
+    throw new ApiRequestError(errMsg, {
+      status: resp.status,
+      isNetworkError: false,
+      isRetryable,
+    });
   }
 
   const parsed = ParseResponseSchema.safeParse(json);
   if (!parsed.success) {
-    throw new Error('Phản hồi từ AI không đúng định dạng hợp đồng.');
+    throw new ApiRequestError('Phản hồi từ AI không đúng định dạng hợp đồng.', {
+      status: resp.status,
+      isNetworkError: false,
+      isRetryable: false,
+    });
   }
   return parsed.data;
 }
@@ -342,12 +409,18 @@ async function callParseEndpoint(
 export async function parseTextMeal(
   text: string,
   tz = DEFAULT_TZ,
+  options?: { idempotencyKey?: string },
 ): Promise<ParseResponse> {
   const trimmed = text.trim();
   if (!trimmed) {
     throw new Error('Vui lòng nhập nội dung bữa ăn.');
   }
-  return callParseEndpoint({ kind: 'text', text: trimmed }, tz, 'auto');
+  return callParseEndpoint(
+    { kind: 'text', text: trimmed },
+    tz,
+    'auto',
+    options?.idempotencyKey,
+  );
 }
 
 /**
@@ -357,11 +430,17 @@ export async function parseAudioMeal(
   mediaBase64: string,
   mime: 'audio/mp4' | 'audio/m4a' = 'audio/mp4',
   tz = DEFAULT_TZ,
+  options?: { idempotencyKey?: string },
 ): Promise<ParseResponse> {
   if (!mediaBase64) {
     throw new Error('Dữ liệu ghi âm trống.');
   }
-  return callParseEndpoint({ kind: 'audio', media_b64: mediaBase64, mime }, tz, 'auto');
+  return callParseEndpoint(
+    { kind: 'audio', media_b64: mediaBase64, mime },
+    tz,
+    'auto',
+    options?.idempotencyKey,
+  );
 }
 
 /**
@@ -371,11 +450,17 @@ export async function parseImageLabel(
   mediaBase64: string,
   mime: 'image/jpeg' | 'image/png' | 'image/webp' = 'image/jpeg',
   tz = DEFAULT_TZ,
+  options?: { idempotencyKey?: string },
 ): Promise<ParseResponse> {
   if (!mediaBase64) {
     throw new Error('Dữ liệu ảnh trống.');
   }
-  return callParseEndpoint({ kind: 'image', media_b64: mediaBase64, mime }, tz, 'label');
+  return callParseEndpoint(
+    { kind: 'image', media_b64: mediaBase64, mime },
+    tz,
+    'label',
+    options?.idempotencyKey,
+  );
 }
 
 /**
@@ -385,11 +470,71 @@ export async function parseImageReceipt(
   mediaBase64: string,
   mime: 'image/jpeg' | 'image/png' | 'image/webp' = 'image/jpeg',
   tz = DEFAULT_TZ,
+  options?: { idempotencyKey?: string },
 ): Promise<ParseResponse> {
   if (!mediaBase64) {
     throw new Error('Dữ liệu ảnh trống.');
   }
-  return callParseEndpoint({ kind: 'image', media_b64: mediaBase64, mime }, tz, 'receipt');
+  return callParseEndpoint(
+    { kind: 'image', media_b64: mediaBase64, mime },
+    tz,
+    'receipt',
+    options?.idempotencyKey,
+  );
+}
+
+/**
+ * Tạo payload CommitMealPayload chuẩn mang p_client_id UUID cố định để chống trùng khi đồng bộ offline.
+ */
+export function buildCommitMealPayload(params: {
+  inputKind: MealInputKind;
+  transcript?: string | null;
+  wasEdited: boolean;
+  items: CommitMealItemInput[];
+  mealSlot?: MealSlot | null;
+  eatenAt?: string;
+  clientId?: string;
+}): CommitMealPayload {
+  return {
+    p_client_id: params.clientId ?? createClientUuid(),
+    p_eaten_at: params.eatenAt ?? getVietnamIsoNow(),
+    p_meal_slot: params.mealSlot ?? guessMealSlot(),
+    p_input_kind: params.inputKind,
+    p_transcript: params.transcript ?? null,
+    p_was_edited: params.wasEdited,
+    p_items: params.items,
+  };
+}
+
+/**
+ * Gửi nguyên CommitMealPayload lên RPC commit_meal (dùng chung cho online và Outbox worker).
+ */
+export async function submitCommitMealPayload(
+  payload: CommitMealPayload,
+): Promise<CommitMealResult> {
+  let result: Awaited<ReturnType<typeof supabase.rpc>>;
+  try {
+    result = await supabase.rpc('commit_meal', payload);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Lỗi kết nối khi lưu bữa ăn.';
+    throw new ApiRequestError(msg, { isNetworkError: true, isRetryable: true });
+  }
+
+  const { data, error, status } = result;
+  if (error) {
+    const isNet = isNetworkFailureError(error);
+    const statusNum = typeof status === 'number' && status > 0 ? status : undefined;
+    const isRetryable =
+      isNet ||
+      (statusNum !== undefined &&
+        (statusNum >= 500 || statusNum === 429 || statusNum === 408));
+    throw new ApiRequestError(`Lưu bữa ăn thất bại: ${error.message}`, {
+      status: statusNum,
+      isNetworkError: isNet,
+      isRetryable,
+    });
+  }
+  return data as CommitMealResult;
 }
 
 /**
@@ -404,21 +549,8 @@ export async function commitMealRpc(params: {
   eatenAt?: string;
   clientId?: string;
 }): Promise<CommitMealResult> {
-  const payload: CommitMealPayload = {
-    p_client_id: params.clientId ?? createClientUuid(),
-    p_eaten_at: params.eatenAt ?? getVietnamIsoNow(),
-    p_meal_slot: params.mealSlot ?? guessMealSlot(),
-    p_input_kind: params.inputKind,
-    p_transcript: params.transcript ?? null,
-    p_was_edited: params.wasEdited,
-    p_items: params.items,
-  };
-
-  const { data, error } = await supabase.rpc('commit_meal', payload);
-  if (error) {
-    throw new Error(`Lưu bữa ăn thất bại: ${error.message}`);
-  }
-  return data as CommitMealResult;
+  const payload = buildCommitMealPayload(params);
+  return submitCommitMealPayload(payload);
 }
 
 /**

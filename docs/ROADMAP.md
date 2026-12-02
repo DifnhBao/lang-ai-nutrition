@@ -6,7 +6,7 @@
 ## Quy ước chung cho mọi mốc
 - **Định nghĩa “xong” một mốc:** `npx tsc --noEmit` pass (app + functions), `npm run sync:check` pass, có unit test cho logic thuần (và mẫu eval mới khi đổi prompt/luồng), và **chạy kiểm thử thật trên S23 FE** theo checklist của mốc đó.
 - **Chiến lược dữ liệu cuốn chiếu:** M1 khởi tạo gọn **50–80 thực phẩm** bạn ăn thật; M2 khởi tạo **~30–40 mẫu eval** cốt lõi; bồi đắp dần qua các mốc M3–M7 hướng tới 200–300 món và ~140 mẫu eval.
-- **Mốc hiện tại:** `M6 — Ảnh ②: Tem cân & Hóa đơn (Bách Hóa Xanh, Maxidi) + Tủ đồ` (đã hoàn thành M1, M2, M3, M4 & M5 trên S23 FE).
+- **Mốc hiện tại:** `M7 — Độ bền v1: SQLite Outbox, Nhắc giờ ăn, Thu mẫu Eval & Báo cáo tổng kết` (đã hoàn thành M1–M6 trên S23 FE; đang triển khai Bước 7A — Mobile).
 
 ```mermaid
 flowchart LR
@@ -201,10 +201,10 @@ flowchart LR
 - `tools/eval/datasets/parse_receipt_v1.jsonl`
 
 ### Tiêu chí kiểm tra trên S23 FE & kỹ thuật
-- [ ] Chụp 1 hóa đơn thật của **Bách Hóa Xanh** (hoặc **Maxidi**) có ức gà, trứng, sữa chua, chuối → Thẻ xác nhận nhận ý định **Mua đồ lẻ** (không tự gom thành Nồi), bóc đúng tên + khối lượng → bấm Lưu → xuất hiện trong **Tủ đồ**.
-- [ ] Sửa 1 dòng viết tắt bị khớp nhầm rồi Lưu → chụp lại cùng dòng viết tắt đó ở lần sau → tự khớp đúng ngay nhờ `food_aliases` vừa học.
-- [ ] Nói *"ăn 2 lạng ức gà"* → kiểm tra món ức gà trong Tủ đồ đứng hạng #1 (có nhãn “Trong Tủ đồ”).
-- [ ] Từ màn hình Tủ đồ, chọn 2–3 nguyên liệu bấm “Nấu Nồi” → mở Thẻ tạo Nồi điền sẵn nguyên liệu đó.
+- [x] Chụp 1 hóa đơn thật của **Bách Hóa Xanh** (hoặc **Maxidi**) có ức gà, trứng, sữa chua, chuối → Thẻ xác nhận nhận ý định **Mua đồ lẻ** (không tự gom thành Nồi), bóc đúng tên + khối lượng → bấm Lưu → xuất hiện trong **Tủ đồ**.
+- [x] Sửa 1 dòng viết tắt bị khớp nhầm rồi Lưu → chụp lại cùng dòng viết tắt đó ở lần sau → tự khớp đúng ngay nhờ `food_aliases` vừa học.
+- [x] Nói *"ăn 2 lạng ức gà"* → kiểm tra món ức gà trong Tủ đồ đứng hạng #1 (có nhãn “Trong Tủ đồ”).
+- [x] Từ màn hình Tủ đồ, chọn 2–3 nguyên liệu bấm “Nấu Nồi” → mở Thẻ tạo Nồi điền sẵn nguyên liệu đó.
 
 ---
 

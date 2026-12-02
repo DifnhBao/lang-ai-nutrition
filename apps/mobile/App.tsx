@@ -14,6 +14,11 @@ import * as Linking from 'expo-linking';
 import type { Session } from '@supabase/supabase-js';
 import { handleAuthCallbackUrl } from './src/lib/auth';
 import { fetchUserProfile } from './src/lib/api';
+import {
+  subscribeToCaptureNotificationTaps,
+  syncDailyMealReminders,
+} from './src/lib/notifications';
+import { startOutboxWorker } from './src/lib/outbox';
 import { supabase } from './src/lib/supabase';
 import { useKeyboardHeight } from './src/lib/useKeyboardHeight';
 import type { Profile } from './src/shared/schemas/domain';
@@ -190,6 +195,7 @@ export default function App() {
   const [potsInitialToast, setPotsInitialToast] = useState<string | null>(null);
   const [pantryRefreshTick, setPantryRefreshTick] = useState(0);
   const [pantryInitialToast, setPantryInitialToast] = useState<string | null>(null);
+  const [captureFocusSignal, setCaptureFocusSignal] = useState(0);
   const keyboardHeight = useKeyboardHeight();
 
   useEffect(() => {
@@ -241,6 +247,31 @@ export default function App() {
       void loadProfile(session.user.id);
     }
   }, [session?.user?.id, loadProfile]);
+
+  // Chạy nền SQLite Outbox worker (lắng nghe NetInfo + AppState) khi đã đăng nhập
+  useEffect(() => {
+    const uid = session?.user?.id;
+    if (!uid) return;
+    return startOutboxWorker(uid);
+  }, [session?.user?.id]);
+
+  // Đồng bộ lịch nhắc hằng ngày âm thầm nếu thiết bị đã cấp quyền thông báo
+  useEffect(() => {
+    if (!session?.user?.id || !profileLoaded || !profile) return;
+    void syncDailyMealReminders(profile.reminder_times ?? [], {
+      promptPermission: false,
+    }).catch(() => undefined);
+  }, [session?.user?.id, profileLoaded, profile]);
+
+  // Khi chạm vào thông báo nhắc giờ ăn -> chuyển thẳng về tab Hôm nay & focus CaptureBar
+  useEffect(() => {
+    if (!session?.user?.id) return;
+    return subscribeToCaptureNotificationTaps(() => {
+      setShowDebugScreen(false);
+      switchTab('home');
+      setCaptureFocusSignal((n) => n + 1);
+    });
+  }, [session?.user?.id, switchTab]);
 
   const handlePotCreated = useCallback(
     (info: { potName: string; defaultOilUpdated: boolean }) => {
@@ -333,6 +364,7 @@ export default function App() {
                   profile={profile}
                   profileLoaded={profileLoaded}
                   refreshTick={homeRefreshTick}
+                  captureFocusSignal={captureFocusSignal}
                   onGoToProfile={handleGoToProfile}
                   onPotCreated={handlePotCreated}
                   onPotConsumed={handlePotConsumed}

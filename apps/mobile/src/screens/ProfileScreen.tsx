@@ -14,7 +14,18 @@ import {
 } from 'react-native';
 import { signOut } from '../lib/auth';
 import { DEFAULT_TZ, upsertUserProfile, type ProfileUpsertInput } from '../lib/api';
+import {
+  readLastActiveReminderTimes,
+  saveLastActiveReminderTimes,
+  scheduleTestMealReminder,
+  syncDailyMealReminders,
+} from '../lib/notifications';
 import { calcMifflinStJeorTargets } from '../shared/nutrition';
+import {
+  DEFAULT_REMINDER_TIMES,
+  normalizeReminderTimes,
+  parseReminderTime,
+} from '../shared/outbox';
 import type {
   ActivityLevel,
   GoalDirection,
@@ -45,7 +56,8 @@ type ActiveSheet =
   | 'goal'
   | 'targets'
   | 'custom_rice'
-  | 'custom_oil';
+  | 'custom_oil'
+  | 'reminders';
 
 const ACTIVITY_OPTIONS: Array<{ value: ActivityLevel; label: string; short: string }> = [
   { value: 'sedentary', label: 'Ít vận động', short: 'Ít tập' },
@@ -152,6 +164,14 @@ export function ProfileScreen({
   const currentOverridden = profile?.target_overridden ?? false;
   const currentBatCom = profile?.portion_prefs?.bat_com_g ?? 180;
   const currentOil = profile?.default_oil_g ?? 10;
+  const currentReminderTimes = useMemo(
+    () =>
+      profile
+        ? normalizeReminderTimes(profile.reminder_times ?? [])
+        : [...DEFAULT_REMINDER_TIMES],
+    [profile],
+  );
+  const remindersEnabled = currentReminderTimes.length > 0;
 
   const autoTargets = useMemo(() => {
     const age = Math.max(12, Math.min(95, new Date().getFullYear() - currentBirthYear));
@@ -186,6 +206,11 @@ export function ProfileScreen({
   const [draftFat, setDraftFat] = useState('70');
 
   const [draftCustomNumber, setDraftCustomNumber] = useState('');
+  const [draftMorningTime, setDraftMorningTime] = useState('07:30');
+  const [draftNoonTime, setDraftNoonTime] = useState('12:00');
+  const [draftEveningTime, setDraftEveningTime] = useState('18:30');
+  const [testReminderBusy, setTestReminderBusy] = useState(false);
+  const [testReminderNote, setTestReminderNote] = useState<string | null>(null);
 
   const flashSaved = (msg = 'Đã lưu') => {
     setSavedNotice(msg);
@@ -243,6 +268,10 @@ export function ProfileScreen({
           bat_com_g: currentBatCom,
         },
         default_oil_g: patch.default_oil_g ?? currentOil,
+        reminder_times:
+          patch.reminder_times !== undefined
+            ? patch.reminder_times
+            : currentReminderTimes,
         tz: profile?.tz ?? DEFAULT_TZ,
       };
 
@@ -353,6 +382,115 @@ export function ProfileScreen({
     }
     const ok = await persistPatch({ default_oil_g: g });
     if (ok) setActiveSheet(null);
+  };
+
+  const openRemindersSheet = () => {
+    setErrorMsg(null);
+    const base =
+      currentReminderTimes.length > 0
+        ? currentReminderTimes
+        : [...DEFAULT_REMINDER_TIMES];
+    setDraftMorningTime(base[0] ?? '07:30');
+    setDraftNoonTime(base[1] ?? '12:00');
+    setDraftEveningTime(base[2] ?? '18:30');
+    setActiveSheet('reminders');
+  };
+
+  const handleToggleReminders = async (enabled: boolean) => {
+    setErrorMsg(null);
+    if (!enabled) {
+      await saveLastActiveReminderTimes(currentReminderTimes);
+      const ok = await persistPatch({ reminder_times: [] });
+      if (ok) {
+        await syncDailyMealReminders([], { promptPermission: false });
+        flashSaved('Đã tắt nhắc');
+      }
+      return;
+    }
+
+    const restored = await readLastActiveReminderTimes();
+    const syncRes = await syncDailyMealReminders(restored, {
+      promptPermission: true,
+    });
+    if (!syncRes.granted) {
+      setErrorMsg(
+        syncRes.message ?? 'Chưa được cấp quyền Thông báo trên thiết bị.',
+      );
+      return;
+    }
+    const ok = await persistPatch({ reminder_times: restored });
+    if (ok) {
+      flashSaved('Đã bật nhắc');
+    }
+  };
+
+  const handleSaveReminders = async () => {
+    const rawEntries = [
+      { label: 'Sáng', value: draftMorningTime },
+      { label: 'Trưa', value: draftNoonTime },
+      { label: 'Tối', value: draftEveningTime },
+    ];
+    const parsedTimes: string[] = [];
+
+    for (const entry of rawEntries) {
+      const trimmed = entry.value.trim();
+      if (!trimmed) continue;
+      const parsed = parseReminderTime(trimmed);
+      if (!parsed) {
+        setErrorMsg(`Giờ ${entry.label} chưa đúng dạng HH:MM (vd 07:30).`);
+        return;
+      }
+      parsedTimes.push(parsed.normalized);
+    }
+
+    const normalized = normalizeReminderTimes(parsedTimes);
+    if (normalized.length === 0) {
+      setErrorMsg('Nhập ít nhất 1 khung giờ nhắc (vd 07:30).');
+      return;
+    }
+
+    const syncRes = await syncDailyMealReminders(normalized, {
+      promptPermission: true,
+    });
+    if (!syncRes.granted) {
+      setErrorMsg(
+        syncRes.message ?? 'Chưa được cấp quyền Thông báo trên thiết bị.',
+      );
+      return;
+    }
+
+    await saveLastActiveReminderTimes(normalized);
+    const ok = await persistPatch({ reminder_times: normalized });
+    if (ok) {
+      setActiveSheet(null);
+      flashSaved('Đã cập nhật giờ nhắc');
+    }
+  };
+
+  const handleTestReminder = async () => {
+    if (testReminderBusy) return;
+    setErrorMsg(null);
+    setTestReminderBusy(true);
+    try {
+      const res = await scheduleTestMealReminder(120);
+      if (!res.granted) {
+        setErrorMsg(
+          res.message ?? 'Chưa được cấp quyền Thông báo trên thiết bị.',
+        );
+        return;
+      }
+      const note = res.targetTimeLabel
+        ? `Sẽ nhắc sau 2 phút (${res.targetTimeLabel})`
+        : 'Sẽ nhắc sau 2 phút';
+      setTestReminderNote(note);
+      flashSaved('Đã đặt nhắc thử');
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Không đặt được thông báo thử.',
+      );
+    } finally {
+      setTestReminderBusy(false);
+    }
   };
 
   const ageDisplay = Math.max(12, new Date().getFullYear() - currentBirthYear);
@@ -593,6 +731,82 @@ export function ProfileScreen({
               </View>
             ) : null}
           </View>
+        </View>
+
+        {/* Thẻ 4: Nhắc giờ ăn cục bộ (F9) */}
+        <View style={styles.card}>
+          <View style={styles.cardTopRow}>
+            <View style={styles.targetTitleGroup}>
+              <Text style={styles.cardLabel}>Nhắc giờ ăn</Text>
+              <View
+                style={[
+                  styles.modeBadge,
+                  !remindersEnabled && styles.modeBadgeOff,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.modeBadgeText,
+                    !remindersEnabled && styles.modeBadgeTextOff,
+                  ]}
+                >
+                  {remindersEnabled ? 'Đang bật' : 'Đang tắt'}
+                </Text>
+              </View>
+            </View>
+            <Switch
+              value={remindersEnabled}
+              disabled={saving}
+              onValueChange={(next) => void handleToggleReminders(next)}
+              trackColor={{ false: COLORS.borderStrong, true: COLORS.brandBorder }}
+              thumbColor={remindersEnabled ? COLORS.brand : '#FFFFFF'}
+            />
+          </View>
+
+          {remindersEnabled ? (
+            <Pressable style={styles.reminderSlotsRow} onPress={openRemindersSheet}>
+              {currentReminderTimes.map((time, idx) => {
+                const slotName =
+                  idx === 0 ? 'Sáng' : idx === 1 ? 'Trưa' : idx === 2 ? 'Tối' : `Nhắc ${idx + 1}`;
+                return (
+                  <View key={time} style={styles.reminderSlotChip}>
+                    <Text style={styles.reminderSlotLabel}>{slotName}</Text>
+                    <Text style={[styles.reminderSlotTime, TABULAR_NUMS]}>{time}</Text>
+                  </View>
+                );
+              })}
+            </Pressable>
+          ) : null}
+
+          <View style={styles.reminderActionsRow}>
+            <Pressable
+              style={styles.reminderEditBtn}
+              disabled={saving}
+              onPress={openRemindersSheet}
+            >
+              <Text style={styles.reminderEditText}>Chỉnh giờ</Text>
+            </Pressable>
+
+            <Pressable
+              style={styles.reminderTestBtn}
+              disabled={testReminderBusy}
+              onPress={() => void handleTestReminder()}
+            >
+              {testReminderBusy ? (
+                <ActivityIndicator size="small" color={COLORS.brandDark} />
+              ) : (
+                <Text style={styles.reminderTestText}>Thử nhắc sau 2 phút</Text>
+              )}
+            </Pressable>
+          </View>
+
+          {testReminderNote ? (
+            <View style={styles.customStatusPill}>
+              <Text style={[styles.customStatusText, TABULAR_NUMS]}>
+                {testReminderNote}
+              </Text>
+            </View>
+          ) : null}
         </View>
 
         {/* Nút tạo hồ sơ nhanh nếu user mới chưa lưu bao giờ */}
@@ -933,6 +1147,69 @@ export function ProfileScreen({
                 </Pressable>
               </View>
             ) : null}
+
+            {/* Sheet: Chỉnh giờ nhắc bữa ăn (HH:MM) */}
+            {activeSheet === 'reminders' ? (
+              <View style={styles.sheetBody}>
+                <Text style={styles.sheetTitle}>Giờ nhắc hằng ngày</Text>
+                <View style={styles.tripleRow}>
+                  <View style={styles.tripleCol}>
+                    <Text style={styles.miniLabel}>Sáng</Text>
+                    <TextInput
+                      style={[styles.sheetInput, TABULAR_NUMS]}
+                      placeholder="07:30"
+                      placeholderTextColor={COLORS.inkSubtle}
+                      value={draftMorningTime}
+                      onChangeText={(t) => {
+                        setDraftMorningTime(t);
+                        setErrorMsg(null);
+                      }}
+                      maxLength={5}
+                    />
+                  </View>
+                  <View style={styles.tripleCol}>
+                    <Text style={styles.miniLabel}>Trưa</Text>
+                    <TextInput
+                      style={[styles.sheetInput, TABULAR_NUMS]}
+                      placeholder="12:00"
+                      placeholderTextColor={COLORS.inkSubtle}
+                      value={draftNoonTime}
+                      onChangeText={(t) => {
+                        setDraftNoonTime(t);
+                        setErrorMsg(null);
+                      }}
+                      maxLength={5}
+                    />
+                  </View>
+                  <View style={styles.tripleCol}>
+                    <Text style={styles.miniLabel}>Tối</Text>
+                    <TextInput
+                      style={[styles.sheetInput, TABULAR_NUMS]}
+                      placeholder="18:30"
+                      placeholderTextColor={COLORS.inkSubtle}
+                      value={draftEveningTime}
+                      onChangeText={(t) => {
+                        setDraftEveningTime(t);
+                        setErrorMsg(null);
+                      }}
+                      maxLength={5}
+                    />
+                  </View>
+                </View>
+
+                <Pressable
+                  style={styles.sheetPrimaryBtn}
+                  disabled={saving}
+                  onPress={() => void handleSaveReminders()}
+                >
+                  {saving ? (
+                    <ActivityIndicator color="#FFFFFF" />
+                  ) : (
+                    <Text style={styles.sheetPrimaryText}>Lưu giờ nhắc</Text>
+                  )}
+                </Pressable>
+              </View>
+            ) : null}
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -1029,6 +1306,72 @@ const styles = StyleSheet.create({
   },
   modeBadgeText: {
     fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.brandDark,
+  },
+  modeBadgeOff: {
+    backgroundColor: COLORS.surfaceSubtle,
+  },
+  modeBadgeTextOff: {
+    color: COLORS.inkMuted,
+  },
+  reminderSlotsRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  reminderSlotChip: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 10,
+    paddingHorizontal: 6,
+    borderRadius: RADII.control,
+    backgroundColor: COLORS.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    gap: 2,
+  },
+  reminderSlotLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: COLORS.inkMuted,
+  },
+  reminderSlotTime: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: COLORS.ink,
+  },
+  reminderActionsRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  reminderEditBtn: {
+    paddingHorizontal: 14,
+    minHeight: 40,
+    borderRadius: RADII.control,
+    backgroundColor: COLORS.surfaceSubtle,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  reminderEditText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.inkSecondary,
+  },
+  reminderTestBtn: {
+    flex: 1,
+    minHeight: 40,
+    paddingHorizontal: 12,
+    borderRadius: RADII.control,
+    backgroundColor: COLORS.brandSoft,
+    borderWidth: 1,
+    borderColor: COLORS.brandBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  reminderTestText: {
+    fontSize: 13,
     fontWeight: '700',
     color: COLORS.brandDark,
   },

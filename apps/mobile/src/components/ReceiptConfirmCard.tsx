@@ -41,6 +41,7 @@ interface ReceiptConfirmCardProps {
   onCancel: () => void;
   onSaveToPantry: (payload: SaveReceiptToPantryPayload) => void;
   onCookNow: (rows: EditableReceiptItem[]) => void;
+  onSubmitEval?: (expected: Record<string, unknown>) => Promise<void>;
 }
 
 const STORE_OPTIONS: ReadonlyArray<{ value: PantryStore; label: string }> = [
@@ -66,6 +67,7 @@ export function ReceiptConfirmCard({
   onCancel,
   onSaveToPantry,
   onCookNow,
+  onSubmitEval,
 }: ReceiptConfirmCardProps) {
   const [store, setStore] = useState<PantryStore>('other');
   const [rows, setRows] = useState<EditableReceiptItem[]>([]);
@@ -76,6 +78,8 @@ export function ReceiptConfirmCard({
   >({});
   const [searchingRowId, setSearchingRowId] = useState<string | null>(null);
   const [validationErr, setValidationErr] = useState<string | null>(null);
+  const [evalStatus, setEvalStatus] = useState<'idle' | 'submitting' | 'sent'>('idle');
+  const [evalError, setEvalError] = useState<string | null>(null);
 
   const keyboardHeight = useKeyboardHeight();
   const pulseAnim = useRef(new Animated.Value(0.45)).current;
@@ -124,6 +128,8 @@ export function ReceiptConfirmCard({
       setSearchResultsByRow({});
       setSearchingRowId(null);
       setValidationErr(null);
+      setEvalStatus('idle');
+      setEvalError(null);
 
       // Mở sẵn ngăn chỉnh cho dòng chưa khớp hoặc độ tự tin thấp
       const autoExpand: Record<string, boolean> = {};
@@ -141,6 +147,8 @@ export function ReceiptConfirmCard({
       setSearchResultsByRow({});
       setSearchingRowId(null);
       setValidationErr(null);
+      setEvalStatus('idle');
+      setEvalError(null);
     }
   }, [parseResult]);
 
@@ -275,6 +283,30 @@ export function ReceiptConfirmCard({
       store,
       items: toCommitPantryItems(targetRows),
     });
+  };
+
+  const handleSubmitEvalPress = async () => {
+    if (!onSubmitEval || !parseResult || evalStatus !== 'idle') return;
+    setEvalError(null);
+    setEvalStatus('submitting');
+    try {
+      const expected: Record<string, unknown> = {
+        intent: 'purchase',
+        store,
+        items: rows.map((r) => ({
+          raw_label: r.rawLabel,
+          food_id: r.selectedFoodId,
+          name_vi: r.selectedCandidate?.name_vi ?? null,
+          grams: r.grams,
+          learn_receipt_alias: r.learnReceiptAlias,
+        })),
+      };
+      await onSubmitEval(expected);
+      setEvalStatus('sent');
+    } catch (err) {
+      setEvalStatus('idle');
+      setEvalError(err instanceof Error ? err.message : 'Không gửi được mẫu eval.');
+    }
   };
 
   const handleCookNowPress = () => {
@@ -677,6 +709,41 @@ export function ReceiptConfirmCard({
                   })
                 )}
               </ScrollView>
+
+              {/* Nút opt-in "Đưa vào bộ eval" */}
+              {onSubmitEval && parseResult ? (
+                <View style={styles.evalWrap}>
+                  <Pressable
+                    style={({ pressed }) => [
+                      styles.evalBtn,
+                      evalStatus === 'sent' && styles.evalBtnSent,
+                      pressed && evalStatus === 'idle' && styles.pressed,
+                    ]}
+                    disabled={evalStatus !== 'idle' || saving}
+                    onPress={() => void handleSubmitEvalPress()}
+                  >
+                    {evalStatus === 'submitting' ? (
+                      <ActivityIndicator size="small" color={COLORS.inkSecondary} />
+                    ) : (
+                      <Text
+                        style={[
+                          styles.evalBtnText,
+                          evalStatus === 'sent' && styles.evalBtnTextSent,
+                        ]}
+                      >
+                        {evalStatus === 'sent'
+                          ? '✓ Đã gửi vào bộ eval'
+                          : 'Đưa vào bộ eval'}
+                      </Text>
+                    )}
+                  </Pressable>
+                  {evalError ? (
+                    <Text style={styles.evalErrText} numberOfLines={2}>
+                      {evalError}
+                    </Text>
+                  ) : null}
+                </View>
+              ) : null}
 
               {/* 2 nút hành động đáy thẻ ở vùng ngón cái */}
               <View style={styles.footer}>
@@ -1226,5 +1293,38 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.85,
+  },
+  evalWrap: {
+    alignItems: 'center',
+    gap: 4,
+  },
+  evalBtn: {
+    minHeight: 36,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong,
+    backgroundColor: COLORS.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  evalBtnSent: {
+    backgroundColor: COLORS.brandSoft,
+    borderColor: COLORS.brandBorder,
+  },
+  evalBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.inkSecondary,
+  },
+  evalBtnTextSent: {
+    color: COLORS.brandDark,
+  },
+  evalErrText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: COLORS.danger,
+    textAlign: 'center',
   },
 });

@@ -58,6 +58,10 @@ interface ConfirmationCardProps {
   }) => void;
   onSavePot?: (payload: SavePotSubmitPayload) => void;
   onSaveCustomFood?: (food: CommitCustomFoodInput) => Promise<void>;
+  onSubmitEval?: (
+    expected: Record<string, unknown>,
+    meta: { wasEdited: boolean },
+  ) => Promise<void>;
 }
 
 type DisplayBlock =
@@ -83,6 +87,7 @@ export function ConfirmationCard({
   onSave,
   onSavePot,
   onSaveCustomFood,
+  onSubmitEval,
 }: ConfirmationCardProps) {
   const [items, setItems] = useState<EditableMealItem[]>([]);
   const [wasEdited, setWasEdited] = useState(false);
@@ -96,6 +101,10 @@ export function ConfirmationCard({
   // Trạng thái lưu món riêng cho nhóm phân rã tầng 2
   const [savingCustomDish, setSavingCustomDish] = useState<string | null>(null);
   const [savedCustomDishes, setSavedCustomDishes] = useState<Record<string, boolean>>({});
+
+  // Trạng thái nút chủ động "Đưa vào bộ eval" (chống gửi trùng trên cùng 1 thẻ)
+  const [evalStatus, setEvalStatus] = useState<'idle' | 'submitting' | 'sent'>('idle');
+  const [evalError, setEvalError] = useState<string | null>(null);
 
   const keyboardHeight = useKeyboardHeight();
   const pulseAnim = useRef(new Animated.Value(0.45)).current;
@@ -139,6 +148,8 @@ export function ConfirmationCard({
       setValidationErr(null);
       setSavedCustomDishes({});
       setSavingCustomDish(null);
+      setEvalStatus('idle');
+      setEvalError(null);
 
       setPotName(parseResult.pot_name ?? '');
       setPlannedServingsText(
@@ -165,6 +176,8 @@ export function ConfirmationCard({
       setPlannedServingsText('');
       setSavedCustomDishes({});
       setSavingCustomDish(null);
+      setEvalStatus('idle');
+      setEvalError(null);
     }
   }, [parseResult, activePotsById]);
 
@@ -293,6 +306,41 @@ export function ConfirmationCard({
       );
     } finally {
       setSavingCustomDish(null);
+    }
+  };
+
+  const handleSubmitEvalPress = async () => {
+    if (!onSubmitEval || !parseResult || evalStatus !== 'idle') return;
+    setEvalError(null);
+    setEvalStatus('submitting');
+    try {
+      const parsedServings =
+        plannedServingsText.trim() !== ''
+          ? Number(plannedServingsText.replace(',', '.'))
+          : null;
+      const expected: Record<string, unknown> = isCookMode
+        ? {
+            intent: parseResult.intent,
+            pot_name: potName.trim() || parseResult.pot_name || null,
+            cooking_method: parseResult.cooking_method ?? null,
+            planned_servings:
+              parsedServings !== null && Number.isFinite(parsedServings) && parsedServings > 0
+                ? parsedServings
+                : null,
+            ingredients: toCommitPotIngredients(items),
+            was_edited: wasEdited,
+          }
+        : {
+            intent: parseResult.intent,
+            transcript: parseResult.transcript ?? null,
+            items: toCommitMealItems(items),
+            was_edited: wasEdited,
+          };
+      await onSubmitEval(expected, { wasEdited });
+      setEvalStatus('sent');
+    } catch (err) {
+      setEvalStatus('idle');
+      setEvalError(err instanceof Error ? err.message : 'Không gửi được mẫu eval.');
     }
   };
 
@@ -851,6 +899,41 @@ export function ConfirmationCard({
                   })
                 )}
               </ScrollView>
+
+              {/* Nút opt-in "Đưa vào bộ eval" (tuyệt đối không tự gửi media) */}
+              {onSubmitEval && parseResult ? (
+                <View style={styles.evalWrap}>
+                  <Pressable
+                    style={({ pressed }) => [
+                      styles.evalBtn,
+                      evalStatus === 'sent' && styles.evalBtnSent,
+                      pressed && evalStatus === 'idle' && styles.evalBtnPressed,
+                    ]}
+                    disabled={evalStatus !== 'idle' || saving}
+                    onPress={() => void handleSubmitEvalPress()}
+                  >
+                    {evalStatus === 'submitting' ? (
+                      <ActivityIndicator size="small" color={COLORS.inkSecondary} />
+                    ) : (
+                      <Text
+                        style={[
+                          styles.evalBtnText,
+                          evalStatus === 'sent' && styles.evalBtnTextSent,
+                        ]}
+                      >
+                        {evalStatus === 'sent'
+                          ? '✓ Đã gửi vào bộ eval'
+                          : 'Đưa vào bộ eval'}
+                      </Text>
+                    )}
+                  </Pressable>
+                  {evalError ? (
+                    <Text style={styles.evalErrText} numberOfLines={2}>
+                      {evalError}
+                    </Text>
+                  ) : null}
+                </View>
+              ) : null}
 
               {/* 1 nút hành động chính to rõ ngay tầm ngón cái */}
               <Pressable
@@ -1427,5 +1510,41 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 16,
     fontWeight: '800',
+  },
+  evalWrap: {
+    gap: 4,
+    alignItems: 'center',
+  },
+  evalBtn: {
+    minHeight: 36,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong,
+    backgroundColor: COLORS.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  evalBtnSent: {
+    backgroundColor: COLORS.brandSoft,
+    borderColor: COLORS.brandBorder,
+  },
+  evalBtnPressed: {
+    opacity: 0.78,
+  },
+  evalBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.inkSecondary,
+  },
+  evalBtnTextSent: {
+    color: COLORS.brandDark,
+  },
+  evalErrText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: COLORS.danger,
+    textAlign: 'center',
   },
 });
