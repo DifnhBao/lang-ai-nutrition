@@ -126,14 +126,108 @@ const RESOLVER_DEMO_CASES: ReadonlyArray<{
 }> = [
   { label: 'Phở bò (Món chính)', query: { name: 'Phở bò', kind: 'dish' } },
   { label: 'Ức gà phi lê', stateBadge: 'Sống', query: { name: 'Ức gà phi lê', sourceRef: 'FDC-171077', state: 'raw' } },
-  { label: 'Ức gà luộc (chờ Batch 2)', stateBadge: 'Chín', query: { name: 'Ức gà luộc', sourceRef: 'FDC-171477', state: 'cooked' } },
+  { label: 'Ức gà luộc (Batch 2)', stateBadge: 'Chín', query: { name: 'Ức gà luộc', sourceRef: 'FDC-171477', state: 'cooked' } },
   { label: 'Cơm trắng', stateBadge: 'Chín', query: { name: 'Cơm trắng', sourceRef: 'VN-C01C', state: 'cooked' } },
-  { label: 'Gạo tẻ (chờ Batch 3)', stateBadge: 'Sống', query: { name: 'Gạo tẻ', sourceRef: 'VN-C01', state: 'raw' } },
+  { label: 'Gạo tẻ (Batch 3)', stateBadge: 'Sống', query: { name: 'Gạo tẻ', sourceRef: 'VN-C01', state: 'raw' } },
   { label: 'Trứng gà luộc', stateBadge: 'Chín', query: { name: 'Trứng gà luộc', sourceRef: 'FDC-173424', state: 'cooked' } },
-  { label: 'Trứng gà ốp la (chờ Batch 2)', stateBadge: 'Chín', query: { name: 'Trứng gà ốp la', sourceRef: 'FDC-173423', state: 'cooked' } },
+  { label: 'Trứng gà ốp la (Batch 2)', stateBadge: 'Chín', query: { name: 'Trứng gà ốp la', sourceRef: 'FDC-173423', state: 'cooked' } },
   { label: 'Nhãn dinh dưỡng M5', query: { name: 'Sữa hạt dinh dưỡng', source: 'label', kind: 'packaged' } },
-  { label: 'Rau muống luộc (chờ Batch 4A)', stateBadge: 'Chín', query: { name: 'Rau muống luộc', sourceRef: 'VN-V01C', state: 'cooked' } },
+  { label: 'Rau muống luộc (Batch 4A)', stateBadge: 'Chín', query: { name: 'Rau muống luộc', sourceRef: 'VN-V01C', state: 'cooked' } },
   { label: 'Món lạ / Thiếu dữ liệu', query: { name: '' } },
+];
+
+const PHASE_2D2_BATCHES: ReadonlyArray<{
+  title: string;
+  items: ReadonlyArray<{ id: AvailableIllustrationId; label: string }>;
+}> = [
+  {
+    title: 'Batch 2 — Đạm thịt, trứng & đậu (10 ảnh)',
+    items: [
+      { id: 'ing_chicken_breast_cooked', label: 'Ức gà chín' },
+      { id: 'ing_chicken_drumstick', label: 'Đùi gà sống' },
+      { id: 'ing_pork_belly', label: 'Ba chỉ sống' },
+      { id: 'ing_pork_cooked', label: 'Thịt heo chín' },
+      { id: 'ing_pork_lean', label: 'Thịt nạc sống' },
+      { id: 'ing_beef', label: 'Thịt bò sống' },
+      { id: 'ing_beef_cooked', label: 'Thịt bò chín' },
+      { id: 'ing_egg_fried', label: 'Trứng ốp la' },
+      { id: 'ing_tofu', label: 'Đậu phụ trắng' },
+      { id: 'fallback_protein_group', label: 'Fallback Đạm' },
+    ],
+  },
+  {
+    title: 'Batch 3 — Cá hải sản & tinh bột (11 ảnh)',
+    items: [
+      { id: 'ing_fish_white_fillet', label: 'Phi lê cá trắng' },
+      { id: 'ing_salmon', label: 'Cá hồi sống' },
+      { id: 'ing_fish_whole', label: 'Cá nguyên con' },
+      { id: 'ing_canned_tuna', label: 'Cá ngừ hộp' },
+      { id: 'ing_shrimp', label: 'Tôm luộc' },
+      { id: 'ing_rice_grain', label: 'Gạo tẻ sống' },
+      { id: 'ing_fresh_noodles', label: 'Bún/Phở tươi' },
+      { id: 'ing_sweet_potato', label: 'Khoai lang' },
+      { id: 'ing_oats', label: 'Yến mạch' },
+      { id: 'ing_bread', label: 'Bánh mì không' },
+      { id: 'fallback_carb_group', label: 'Fallback Tinh bột' },
+    ],
+  },
+  {
+    title: 'Batch 4A — Sữa, gym, trái cây & rau (9 ảnh)',
+    items: [
+      { id: 'ing_guava', label: 'Ổi' },
+      { id: 'ing_apple', label: 'Táo' },
+      { id: 'ing_milk_carton', label: 'Sữa tươi' },
+      { id: 'ing_yogurt', label: 'Sữa chua' },
+      { id: 'ing_whey_protein', label: 'Whey protein' },
+      { id: 'ing_peanut_butter', label: 'Bơ đậu phộng' },
+      { id: 'ing_leafy_greens', label: 'Rau lá sống' },
+      { id: 'ing_leafy_greens_boiled', label: 'Rau luộc chín' },
+      { id: 'ing_broccoli', label: 'Bông cải xanh' },
+    ],
+  },
+  {
+    title: 'Batch 4B — Gia vị, rau quả & Nồi (10 ảnh)',
+    items: [
+      { id: 'ing_tomato', label: 'Cà chua' },
+      { id: 'ing_cucumber', label: 'Dưa chuột' },
+      { id: 'ing_cooking_oil', label: 'Dầu ăn' },
+      { id: 'ing_fish_sauce', label: 'Nước mắm' },
+      { id: 'ing_seasoning', label: 'Đường/Hạt nêm' },
+      { id: 'pot_ca_kho_to', label: 'Cá kho tộ' },
+      { id: 'pot_canh_rau', label: 'Canh rau' },
+      { id: 'pot_canh_chua', label: 'Canh chua' },
+      { id: 'pot_mon_xao', label: 'Món xào' },
+      { id: 'fallback_pot_clay', label: 'Fallback Nồi' },
+    ],
+  },
+];
+
+const RAW_COOKED_PAIRS: ReadonlyArray<{
+  title: string;
+  rawId: AvailableIllustrationId;
+  rawLabel: string;
+  cookedId: AvailableIllustrationId;
+  cookedLabel: string;
+}> = [
+  { title: 'Ức gà', rawId: 'ing_chicken_breast', rawLabel: 'Sống', cookedId: 'ing_chicken_breast_cooked', cookedLabel: 'Chín' },
+  { title: 'Thịt ba chỉ', rawId: 'ing_pork_belly', rawLabel: 'Sống', cookedId: 'ing_pork_cooked', cookedLabel: 'Chín' },
+  { title: 'Thịt bò', rawId: 'ing_beef', rawLabel: 'Sống', cookedId: 'ing_beef_cooked', cookedLabel: 'Chín' },
+  { title: 'Trứng gà', rawId: 'ing_eggs', rawLabel: 'Luộc', cookedId: 'ing_egg_fried', cookedLabel: 'Ốp la' },
+  { title: 'Gạo / Cơm', rawId: 'ing_rice_grain', rawLabel: 'Gạo sống', cookedId: 'ing_white_rice', cookedLabel: 'Cơm chín' },
+  { title: 'Rau muống', rawId: 'ing_leafy_greens', rawLabel: 'Sống', cookedId: 'ing_leafy_greens_boiled', cookedLabel: 'Luộc chín' },
+];
+
+const D11_INTENTIONAL_FALLBACK_CASES: ReadonlyArray<{
+  label: string;
+  reason: string;
+  query: FoodIllustrationQuery;
+}> = [
+  { label: 'Tôm thẻ tươi (raw)', reason: 'D11.2 · Không dùng tôm chín đỏ cam', query: { name: 'Tôm thẻ tươi', sourceRef: 'VN-F05', state: 'raw' } },
+  { label: 'Cá hồi áp chảo (cooked)', reason: 'D11.3 · Không dùng cá hồi sống', query: { name: 'Cá hồi áp chảo', sourceRef: 'FDC-175168', state: 'cooked' } },
+  { label: 'Cá basa chín (cooked)', reason: 'D11.3 · Không dùng phi lê sống', query: { name: 'Cá basa chín', sourceRef: 'VN-F01C', state: 'cooked' } },
+  { label: 'Đậu phụ chiên (cooked)', reason: 'D11.3 · Không dùng đậu phụ trắng sống', query: { name: 'Đậu phụ chiên', sourceRef: 'VN-D01C', state: 'cooked' } },
+  { label: 'Canh gà (món canh)', reason: 'Guard · Tách khỏi cánh gà', query: { name: 'Canh gà' } },
+  { label: 'Mì tôm (món ghép)', reason: 'Guard · Không nhầm với tôm', query: { name: 'Mì tôm' } },
 ];
 
 /**
@@ -667,6 +761,159 @@ export function DesignSystemPreviewScreen({ onBack }: DesignSystemPreviewScreenP
             })}
           </SurfaceCard>
         </View>
+
+        {/* 9. Phase 2D.2 — Extended Illustrations (40 ảnh Batch 2–4B, chỉ trong __DEV__) */}
+        <View style={styles.section}>
+          <Text style={TYPOGRAPHY.sectionTitle}>
+            9. Phase 2D.2 — Extended Illustrations (40 ảnh mới · 82 PNG)
+          </Text>
+
+          {/* 9.1 Toàn bộ 40 ảnh mới phân nhóm theo Batch */}
+          {PHASE_2D2_BATCHES.map((batch) => (
+            <SurfaceCard key={batch.title} style={styles.illuBlock}>
+              <Text style={TYPOGRAPHY.bodyStrong}>{batch.title}</Text>
+              <View style={styles.illuGrid}>
+                {batch.items.map((item) => (
+                  <View key={item.id} style={styles.illuCell}>
+                    <FoodIllustration assetId={item.id} size={48} />
+                    <Text style={styles.illuLabel} numberOfLines={2}>
+                      {item.label}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            </SurfaceCard>
+          ))}
+
+          {/* 9.2 Đối chiếu Sống / Chín */}
+          <SurfaceCard style={styles.illuBlock}>
+            <Text style={TYPOGRAPHY.bodyStrong}>
+              9.2 Đối chiếu 6 cặp Sống / Chín (D11)
+            </Text>
+            <View style={styles.ringGrid}>
+              {RAW_COOKED_PAIRS.map((pair) => (
+                <View key={pair.title} style={styles.pairBox}>
+                  <Text style={styles.ringCellLabel}>{pair.title}</Text>
+                  <View style={styles.pairIconsRow}>
+                    <View style={styles.avatarItem}>
+                      <FoodIllustration assetId={pair.rawId} size={44} />
+                      <Text style={TYPOGRAPHY.caption}>{pair.rawLabel}</Text>
+                    </View>
+                    <View style={styles.avatarItem}>
+                      <FoodIllustration assetId={pair.cookedId} size={44} />
+                      <Text style={TYPOGRAPHY.caption}>{pair.cookedLabel}</Text>
+                    </View>
+                  </View>
+                </View>
+              ))}
+            </View>
+          </SurfaceCard>
+
+          {/* 9.3 Ba fallback mới trên 3 nền màu */}
+          <SurfaceCard style={styles.illuBlock}>
+            <Text style={TYPOGRAPHY.bodyStrong}>
+              9.3 Ba Fallback mới (D12) trên Warm Ivory / Surface / Forest Green
+            </Text>
+            {(['protein', 'carb', 'pot'] as const).map((cat) => (
+              <View key={cat} style={styles.bgTestRow}>
+                <View style={[styles.bgSwatch, { backgroundColor: COLORS.canvas }]}>
+                  <CategoryIllustration category={cat} size={52} />
+                  <Text style={styles.bgSwatchLabel}>{cat} · Ivory</Text>
+                </View>
+                <View style={[styles.bgSwatch, { backgroundColor: COLORS.surface }]}>
+                  <CategoryIllustration category={cat} size={52} />
+                  <Text style={styles.bgSwatchLabel}>Surface</Text>
+                </View>
+                <View style={[styles.bgSwatch, { backgroundColor: COLORS.forest }]}>
+                  <CategoryIllustration category={cat} size={52} />
+                  <Text style={[styles.bgSwatchLabel, styles.lightText]}>Forest</Text>
+                </View>
+              </View>
+            ))}
+          </SurfaceCard>
+
+          {/* 9.4 Bộ 5 món Nồi (58dp) & Thang kích thước 32–58dp */}
+          <SurfaceCard style={styles.illuBlock}>
+            <Text style={TYPOGRAPHY.bodyStrong}>
+              9.4 Bộ 5 món Nồi + Nồi đất fallback (58dp) & Thang 32–58dp
+            </Text>
+            <View style={styles.illuGrid}>
+              {[
+                { name: 'Thịt kho trứng', label: 'Thịt kho trứng' },
+                { name: 'Cá kho tộ', label: 'Cá kho tộ' },
+                { name: 'Canh rau ngót', label: 'Canh rau' },
+                { name: 'Canh chua cá', label: 'Canh chua' },
+                { name: 'Thịt bò xào', label: 'Món xào' },
+                { name: 'Thịt kho tiêu', label: 'Fallback Nồi' },
+              ].map((pot) => (
+                <View key={pot.label} style={styles.illuCell}>
+                  <FoodIllustration name={pot.name} isPot size={58} />
+                  <Text style={styles.illuLabel} numberOfLines={2}>
+                    {pot.label}
+                  </Text>
+                </View>
+              ))}
+            </View>
+            <View style={styles.scaleStrip}>
+              {[32, 44, 48, 52, 58].map((sz) => (
+                <View key={sz} style={styles.scaleItem}>
+                  <FoodIllustration assetId="ing_chicken_breast_cooked" size={sz} />
+                  <Text style={TYPOGRAPHY.caption}>{sz}dp</Text>
+                </View>
+              ))}
+            </View>
+          </SurfaceCard>
+
+          {/* 9.5 Các trường hợp Fallback có chủ đích (D11) & Ngữ cảnh Home mẫu */}
+          <SurfaceCard style={styles.illuBlock}>
+            <Text style={TYPOGRAPHY.bodyStrong}>
+              9.5 Fallback có chủ đích (D11) & Ngữ cảnh Home (32dp / 48dp)
+            </Text>
+            {D11_INTENTIONAL_FALLBACK_CASES.map((tc) => {
+              const res = resolveFoodIllustration(tc.query);
+              return (
+                <View key={tc.label} style={styles.resolverRow}>
+                  <FoodIllustration
+                    name={tc.query.name}
+                    sourceRef={tc.query.sourceRef}
+                    state={tc.query.state}
+                    size={40}
+                  />
+                  <View style={styles.resolverMeta}>
+                    <Text style={TYPOGRAPHY.bodyStrong}>{tc.label}</Text>
+                    <Text style={TYPOGRAPHY.caption}>
+                      {res.assetId} · {res.matchLevel} · {tc.reason}
+                    </Text>
+                  </View>
+                </View>
+              );
+            })}
+            <View style={styles.homeContextRow}>
+              <View style={styles.homeQuickCard}>
+                <FoodIllustration name="Whey protein" state="na" size={32} />
+                <View style={styles.resolverMeta}>
+                  <Text style={TYPOGRAPHY.bodyStrong} numberOfLines={1}>Whey protein</Text>
+                  <Text style={TYPOGRAPHY.caption}>30g · 120 kcal</Text>
+                </View>
+              </View>
+              <View style={styles.homeQuickCard}>
+                <FoodIllustration name="Ức gà luộc" state="cooked" size={32} />
+                <View style={styles.resolverMeta}>
+                  <Text style={TYPOGRAPHY.bodyStrong} numberOfLines={1}>Ức gà luộc</Text>
+                  <Text style={TYPOGRAPHY.caption}>200g · 330 kcal</Text>
+                </View>
+              </View>
+            </View>
+            <View style={styles.homeMealCard}>
+              <FoodIllustration name="Cá kho tộ" isPot size={48} />
+              <View style={styles.resolverMeta}>
+                <Text style={TYPOGRAPHY.bodyStrong}>Bữa tối · 19:00</Text>
+                <Text style={TYPOGRAPHY.caption}>Cá kho tộ, Cơm trắng</Text>
+              </View>
+              <Text style={[TYPOGRAPHY.bodyStrong, TABULAR_NUMS]}>685 kcal</Text>
+            </View>
+          </SurfaceCard>
+        </View>
       </ScrollView>
 
       {/* Sheet 1: Thử bàn phím Android edge-to-edge + chạm nền + nút Back */}
@@ -1035,5 +1282,44 @@ const styles = StyleSheet.create({
   resolverMeta: {
     flex: 1,
     gap: 2,
+  },
+  pairBox: {
+    width: '48.5%',
+    backgroundColor: COLORS.canvas,
+    borderRadius: RADII.chip,
+    padding: SPACE.sm,
+    alignItems: 'center',
+    gap: SPACE.xs,
+  },
+  pairIconsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+    width: '100%',
+  },
+  homeContextRow: {
+    flexDirection: 'row',
+    gap: SPACE.sm,
+  },
+  homeQuickCard: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACE.sm,
+    backgroundColor: COLORS.canvas,
+    borderRadius: RADII.card,
+    borderWidth: BORDER_WIDTH.hairline,
+    borderColor: COLORS.border,
+    padding: SPACE.sm,
+  },
+  homeMealCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACE.md,
+    backgroundColor: COLORS.canvas,
+    borderRadius: RADII.card,
+    borderWidth: BORDER_WIDTH.hairline,
+    borderColor: COLORS.border,
+    padding: SPACE.md,
   },
 });

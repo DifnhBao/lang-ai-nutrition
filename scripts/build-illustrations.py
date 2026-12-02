@@ -15,6 +15,7 @@ Môi trường & giới hạn kỹ thuật:
 
 from __future__ import annotations
 
+import argparse
 import base64
 import hashlib
 import json
@@ -778,39 +779,129 @@ def _img_data_uri(path: Path) -> str:
     return "data:image/png;base64," + base64.b64encode(path.read_bytes()).decode("ascii")
 
 
-def main() -> None:
-    # 1. Define the 18 watercolor assets (8 Phase 2B samples + 10 Phase 2C Batch 1)
-    raster_jobs = [
-        # 8 Phase 2B samples
-        (SAMPLES_DIR / "01-pho-bo.png", OUT_ROOT / "dishes" / "pho-bo.png", "square_centered", 256, 256, False),
-        (SAMPLES_DIR / "02-uc-ga.png", OUT_ROOT / "ingredients" / "chicken-breast.png", "square_centered", 256, 256, False),
-        (SAMPLES_DIR / "03-trung.png", OUT_ROOT / "ingredients" / "eggs.png", "square_centered", 256, 256, False),
-        (SAMPLES_DIR / "04-com-trang.png", OUT_ROOT / "ingredients" / "white-rice.png", "square_centered", 256, 256, False),
-        (SAMPLES_DIR / "05-chuoi.png", OUT_ROOT / "ingredients" / "banana.png", "square_centered", 256, 256, False),
-        (SAMPLES_DIR / "06-thit-kho-trung.png", OUT_ROOT / "pots" / "thit-kho-trung.png", "square_centered", 256, 256, False),
-        (SAMPLES_DIR / "07-phong-canh-ruong-bac-thang.png", OUT_ROOT / "editorial" / "hero-rice-terrace.png", "hero_landscape", 600, 320, False),
-        (SAMPLES_DIR / "08-canh-la-trang-tri.png", OUT_ROOT / "decorations" / "botanical-sprig.png", "full_frame", 256, 256, False),
-        # 10 Phase 2C Batch 1
-        (RAW_P1_DIR / "dishes" / "bun-bo-hue.png", OUT_ROOT / "dishes" / "bun-bo-hue.png", "square_centered", 256, 256, False),
-        (RAW_P1_DIR / "dishes" / "com-tam.png", OUT_ROOT / "dishes" / "com-tam.png", "square_centered", 256, 256, False),
-        (RAW_P1_DIR / "dishes" / "com-ga.png", OUT_ROOT / "dishes" / "com-ga.png", "square_centered", 256, 256, False),
-        (RAW_P1_DIR / "dishes" / "banh-mi-thit.png", OUT_ROOT / "dishes" / "banh-mi-thit.png", "square_centered", 256, 256, False),
-        (RAW_P1_DIR / "dishes" / "tra-da.png", OUT_ROOT / "dishes" / "tra-da.png", "square_centered", 256, 256, False),
-        (RAW_P1_DIR / "editorial" / "voice-village-footer.png", OUT_ROOT / "editorial" / "voice-village-footer.png", "voice_footer", 800, 280, False),
-        (RAW_P1_DIR / "brand" / "avatar-nature.png", OUT_ROOT / "brand" / "avatar-nature.png", "full_frame", 256, 256, True),
-        (RAW_P1_DIR / "fallbacks" / "meal-bowl.png", OUT_ROOT / "fallbacks" / "meal-bowl.png", "floodfill_square", 256, 256, False),
-        (RAW_P1_DIR / "fallbacks" / "packaged-item.png", OUT_ROOT / "fallbacks" / "packaged-item.png", "floodfill_square", 256, 256, False),
-        (RAW_P1_DIR / "fallbacks" / "veg-basket.png", OUT_ROOT / "fallbacks" / "veg-basket.png", "square_centered", 256, 256, False),
-    ]
+PHASE_2D1_RASTER_JOBS = [
+    # 8 Phase 2B samples
+    (SAMPLES_DIR / "01-pho-bo.png", OUT_ROOT / "dishes" / "pho-bo.png", "square_centered", 256, 256, False),
+    (SAMPLES_DIR / "02-uc-ga.png", OUT_ROOT / "ingredients" / "chicken-breast.png", "square_centered", 256, 256, False),
+    (SAMPLES_DIR / "03-trung.png", OUT_ROOT / "ingredients" / "eggs.png", "square_centered", 256, 256, False),
+    (SAMPLES_DIR / "04-com-trang.png", OUT_ROOT / "ingredients" / "white-rice.png", "square_centered", 256, 256, False),
+    (SAMPLES_DIR / "05-chuoi.png", OUT_ROOT / "ingredients" / "banana.png", "square_centered", 256, 256, False),
+    (SAMPLES_DIR / "06-thit-kho-trung.png", OUT_ROOT / "pots" / "thit-kho-trung.png", "square_centered", 256, 256, False),
+    (SAMPLES_DIR / "07-phong-canh-ruong-bac-thang.png", OUT_ROOT / "editorial" / "hero-rice-terrace.png", "hero_landscape", 600, 320, False),
+    (SAMPLES_DIR / "08-canh-la-trang-tri.png", OUT_ROOT / "decorations" / "botanical-sprig.png", "full_frame", 256, 256, False),
+    # 10 Phase 2C Batch 1
+    (RAW_P1_DIR / "dishes" / "bun-bo-hue.png", OUT_ROOT / "dishes" / "bun-bo-hue.png", "square_centered", 256, 256, False),
+    (RAW_P1_DIR / "dishes" / "com-tam.png", OUT_ROOT / "dishes" / "com-tam.png", "square_centered", 256, 256, False),
+    (RAW_P1_DIR / "dishes" / "com-ga.png", OUT_ROOT / "dishes" / "com-ga.png", "square_centered", 256, 256, False),
+    (RAW_P1_DIR / "dishes" / "banh-mi-thit.png", OUT_ROOT / "dishes" / "banh-mi-thit.png", "square_centered", 256, 256, False),
+    (RAW_P1_DIR / "dishes" / "tra-da.png", OUT_ROOT / "dishes" / "tra-da.png", "square_centered", 256, 256, False),
+    (RAW_P1_DIR / "editorial" / "voice-village-footer.png", OUT_ROOT / "editorial" / "voice-village-footer.png", "voice_footer", 800, 280, False),
+    (RAW_P1_DIR / "brand" / "avatar-nature.png", OUT_ROOT / "brand" / "avatar-nature.png", "full_frame", 256, 256, True),
+    (RAW_P1_DIR / "fallbacks" / "meal-bowl.png", OUT_ROOT / "fallbacks" / "meal-bowl.png", "floodfill_square", 256, 256, False),
+    (RAW_P1_DIR / "fallbacks" / "packaged-item.png", OUT_ROOT / "fallbacks" / "packaged-item.png", "floodfill_square", 256, 256, False),
+    (RAW_P1_DIR / "fallbacks" / "veg-basket.png", OUT_ROOT / "fallbacks" / "veg-basket.png", "square_centered", 256, 256, False),
+]
 
-    # Record SHA-256 of all 18 originals before processing
-    hashes_before = {}
-    for src, dst, *_ in raster_jobs:
+PHASE_2D2_RASTER_JOBS = [
+    # Batch 2 (10)
+    ("Batch 2", RAW_P1_DIR / "ingredients" / "chicken-breast-cooked.png", OUT_ROOT / "ingredients" / "chicken-breast-cooked.png"),
+    ("Batch 2", RAW_P1_DIR / "ingredients" / "chicken-drumstick.png", OUT_ROOT / "ingredients" / "chicken-drumstick.png"),
+    ("Batch 2", RAW_P1_DIR / "ingredients" / "pork-belly.png", OUT_ROOT / "ingredients" / "pork-belly.png"),
+    ("Batch 2", RAW_P1_DIR / "ingredients" / "pork-cooked.png", OUT_ROOT / "ingredients" / "pork-cooked.png"),
+    ("Batch 2", RAW_P1_DIR / "ingredients" / "pork-lean.png", OUT_ROOT / "ingredients" / "pork-lean.png"),
+    ("Batch 2", RAW_P1_DIR / "ingredients" / "beef.png", OUT_ROOT / "ingredients" / "beef.png"),
+    ("Batch 2", RAW_P1_DIR / "ingredients" / "beef-cooked.png", OUT_ROOT / "ingredients" / "beef-cooked.png"),
+    ("Batch 2", RAW_P1_DIR / "ingredients" / "egg-fried.png", OUT_ROOT / "ingredients" / "egg-fried.png"),
+    ("Batch 2", RAW_P1_DIR / "ingredients" / "tofu.png", OUT_ROOT / "ingredients" / "tofu.png"),
+    ("Batch 2", RAW_P1_DIR / "fallbacks" / "protein-group.png", OUT_ROOT / "fallbacks" / "protein-group.png"),
+    # Batch 3 (11)
+    ("Batch 3", RAW_P1_DIR / "ingredients" / "fish-white-fillet.png", OUT_ROOT / "ingredients" / "fish-white-fillet.png"),
+    ("Batch 3", RAW_P1_DIR / "ingredients" / "salmon.png", OUT_ROOT / "ingredients" / "salmon.png"),
+    ("Batch 3", RAW_P1_DIR / "ingredients" / "fish-whole.png", OUT_ROOT / "ingredients" / "fish-whole.png"),
+    ("Batch 3", RAW_P1_DIR / "ingredients" / "canned-tuna.png", OUT_ROOT / "ingredients" / "canned-tuna.png"),
+    ("Batch 3", RAW_P1_DIR / "ingredients" / "shrimp.png", OUT_ROOT / "ingredients" / "shrimp.png"),
+    ("Batch 3", RAW_P1_DIR / "ingredients" / "rice-grain.png", OUT_ROOT / "ingredients" / "rice-grain.png"),
+    ("Batch 3", RAW_P1_DIR / "ingredients" / "fresh-noodles.png", OUT_ROOT / "ingredients" / "fresh-noodles.png"),
+    ("Batch 3", RAW_P1_DIR / "ingredients" / "sweet-potato.png", OUT_ROOT / "ingredients" / "sweet-potato.png"),
+    ("Batch 3", RAW_P1_DIR / "ingredients" / "oats.png", OUT_ROOT / "ingredients" / "oats.png"),
+    ("Batch 3", RAW_P1_DIR / "ingredients" / "bread.png", OUT_ROOT / "ingredients" / "bread.png"),
+    ("Batch 3", RAW_P1_DIR / "fallbacks" / "carb-group.png", OUT_ROOT / "fallbacks" / "carb-group.png"),
+    # Batch 4A (9)
+    ("Batch 4A", RAW_P1_DIR / "ingredients" / "guava.png", OUT_ROOT / "ingredients" / "guava.png"),
+    ("Batch 4A", RAW_P1_DIR / "ingredients" / "apple.png", OUT_ROOT / "ingredients" / "apple.png"),
+    ("Batch 4A", RAW_P1_DIR / "ingredients" / "milk-carton.png", OUT_ROOT / "ingredients" / "milk-carton.png"),
+    ("Batch 4A", RAW_P1_DIR / "ingredients" / "yogurt.png", OUT_ROOT / "ingredients" / "yogurt.png"),
+    ("Batch 4A", RAW_P1_DIR / "ingredients" / "whey-protein.png", OUT_ROOT / "ingredients" / "whey-protein.png"),
+    ("Batch 4A", RAW_P1_DIR / "ingredients" / "peanut-butter.png", OUT_ROOT / "ingredients" / "peanut-butter.png"),
+    ("Batch 4A", RAW_P1_DIR / "ingredients" / "leafy-greens.png", OUT_ROOT / "ingredients" / "leafy-greens.png"),
+    ("Batch 4A", RAW_P1_DIR / "ingredients" / "leafy-greens-boiled.png", OUT_ROOT / "ingredients" / "leafy-greens-boiled.png"),
+    ("Batch 4A", RAW_P1_DIR / "ingredients" / "broccoli.png", OUT_ROOT / "ingredients" / "broccoli.png"),
+    # Batch 4B (10)
+    ("Batch 4B", RAW_P1_DIR / "ingredients" / "tomato.png", OUT_ROOT / "ingredients" / "tomato.png"),
+    ("Batch 4B", RAW_P1_DIR / "ingredients" / "cucumber.png", OUT_ROOT / "ingredients" / "cucumber.png"),
+    ("Batch 4B", RAW_P1_DIR / "ingredients" / "cooking-oil.png", OUT_ROOT / "ingredients" / "cooking-oil.png"),
+    ("Batch 4B", RAW_P1_DIR / "ingredients" / "fish-sauce.png", OUT_ROOT / "ingredients" / "fish-sauce.png"),
+    ("Batch 4B", RAW_P1_DIR / "ingredients" / "seasoning.png", OUT_ROOT / "ingredients" / "seasoning.png"),
+    ("Batch 4B", RAW_P1_DIR / "pots" / "ca-kho-to.png", OUT_ROOT / "pots" / "ca-kho-to.png"),
+    ("Batch 4B", RAW_P1_DIR / "pots" / "canh-rau.png", OUT_ROOT / "pots" / "canh-rau.png"),
+    ("Batch 4B", RAW_P1_DIR / "pots" / "canh-chua.png", OUT_ROOT / "pots" / "canh-chua.png"),
+    ("Batch 4B", RAW_P1_DIR / "pots" / "mon-xao.png", OUT_ROOT / "pots" / "mon-xao.png"),
+    ("Batch 4B", RAW_P1_DIR / "fallbacks" / "pot-clay.png", OUT_ROOT / "fallbacks" / "pot-clay.png"),
+]
+
+
+def _get_phase_2d1_runtime_paths() -> list[Path]:
+    paths = [dst for _, dst, *_ in PHASE_2D1_RASTER_JOBS]
+    paths.extend([
+        OUT_ROOT / "brand" / "lang-wordmark-plain.png",
+        OUT_ROOT / "brand" / "lang-wordmark.png",
+        OUT_ROOT / "decorations" / "brand-leaf.png",
+    ])
+    for icon_name in UI_ICONS_SVG.keys():
+        paths.append(OUT_ROOT / "icons" / f"{icon_name}.png")
+    return paths
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="LẠNG Illustration System V1 — Offline Asset Pipeline (D08/D10 32-bit Lossless)"
+    )
+    parser.add_argument(
+        "--scope",
+        choices=["2d2", "2d1", "all"],
+        default="2d2",
+        help="2d2: only process 40 Batch 2-4B PNGs & preserve 42 Phase 2D.1 runtime PNGs SHA-256 (default); 2d1: Phase 2D.1 only; all: full rebuild.",
+    )
+    args = parser.parse_args()
+
+    # Build raster job list for selected scope
+    raster_jobs: list[tuple[Path, Path, str, int, int, bool]] = []
+    if args.scope in ("2d1", "all"):
+        raster_jobs.extend(PHASE_2D1_RASTER_JOBS)
+    if args.scope in ("2d2", "all"):
+        for _, src, dst in PHASE_2D2_RASTER_JOBS:
+            raster_jobs.append((src, dst, "square_centered", 256, 256, False))
+
+    # Record SHA-256 of ALL 58 source originals before processing
+    all_source_paths = [src for src, *_ in PHASE_2D1_RASTER_JOBS] + [
+        src for _, src, _ in PHASE_2D2_RASTER_JOBS
+    ]
+    source_hashes_before: dict[str, str] = {}
+    for src in all_source_paths:
         assert src.exists(), f"Missing source image: {src}"
-        hashes_before[str(src)] = sha256_file(src)
+        source_hashes_before[str(src)] = sha256_file(src)
+
+    # In --scope 2d2, record SHA-256 of ALL 42 existing Phase 2D.1 runtime PNGs to guarantee 0% modification
+    preserved_runtime_hashes_before: dict[str, str] = {}
+    if args.scope == "2d2":
+        for p in _get_phase_2d1_runtime_paths():
+            assert p.exists(), f"Missing existing Phase 2D.1 runtime PNG: {p}"
+            preserved_runtime_hashes_before[str(p)] = sha256_file(p)
+
+    for _, dst, *_ in raster_jobs:
         dst.parent.mkdir(parents=True, exist_ok=True)
 
-    tmp_dir = Path(tempfile.mkdtemp(prefix="lang_assets_2d1_"))
+    tmp_dir = Path(tempfile.mkdtemp(prefix=f"lang_assets_{args.scope}_"))
     try:
         # 2. Run C#/.NET raster processing in one PowerShell session
         cs_path = tmp_dir / "LangImageOps.cs"
@@ -839,15 +930,15 @@ foreach ($j in $jobs) {{
                 k, v = line.split("|", 1)
                 stats_map[k.strip()] = v.strip()
 
-        # 3. Lossless PNG optimize all 18 rasterized illustrations
+        # 3. Lossless PNG optimize processed raster illustrations (D08/D10: 32-bit RGBA Lossless)
         report_rows = []
         total_orig = 0
-        total_out_watercolor = 0
+        total_out_processed = 0
         for src, dst, mode, tw, th, opaque_rgb in raster_jobs:
             orig_sz = src.stat().st_size
             out_sz = optimize_png_lossless(dst, opaque_rgb=opaque_rgb)
             total_orig += orig_sz
-            total_out_watercolor += out_sz
+            total_out_processed += out_sz
             rel_dst = dst.relative_to(OUT_ROOT).as_posix()
             report_rows.append({
                 "src": src.relative_to(REPO_ROOT).as_posix(),
@@ -859,65 +950,95 @@ foreach ($j in $jobs) {{
                 "stats": stats_map.get(str(dst), ""),
             })
 
-        # 4. Rasterize Wordmark Variants A & B, Brand Leaf, and 21 UI Icons (3x supersampled)
-        svg_jobs: list[tuple[str, str, int, int, Path]] = [
-            ("lang-wordmark-plain", WORDMARK_PLAIN_SVG, 900, 288, OUT_ROOT / "brand" / "lang-wordmark-plain.png"),
-            ("lang-wordmark", WORDMARK_LEAF_SVG, 900, 288, OUT_ROOT / "brand" / "lang-wordmark.png"),
-            ("brand-leaf", BRAND_LEAF_SVG, 288, 288, OUT_ROOT / "decorations" / "brand-leaf.png"),
-        ]
-        for icon_name, svg in UI_ICONS_SVG.items():
-            svg_jobs.append((f"icon-{icon_name}", svg, 192, 192, OUT_ROOT / "icons" / f"{icon_name}.png"))
-
-        rasterize_svgs_via_edge(svg_jobs, tmp_dir)
-
-        total_out_vector = 0
+        # 4. Rasterize SVG vectors only when scope is 2d1 or all
         vector_rows = []
-        for name, _, rw, rh, dst in svg_jobs:
-            out_sz = optimize_png_lossless(dst, opaque_rgb=False)
-            total_out_vector += out_sz
-            vector_rows.append({
-                "name": name,
-                "dst": dst.relative_to(OUT_ROOT).as_posix(),
-                "size_px": f"{rw // 3}x{rh // 3}",
-                "out_kb": round(out_sz / 1024, 2),
-            })
+        total_out_vector = 0
+        if args.scope in ("2d1", "all"):
+            svg_jobs: list[tuple[str, str, int, int, Path]] = [
+                ("lang-wordmark-plain", WORDMARK_PLAIN_SVG, 900, 288, OUT_ROOT / "brand" / "lang-wordmark-plain.png"),
+                ("lang-wordmark", WORDMARK_LEAF_SVG, 900, 288, OUT_ROOT / "brand" / "lang-wordmark.png"),
+                ("brand-leaf", BRAND_LEAF_SVG, 288, 288, OUT_ROOT / "decorations" / "brand-leaf.png"),
+            ]
+            for icon_name, svg in UI_ICONS_SVG.items():
+                svg_jobs.append((f"icon-{icon_name}", svg, 192, 192, OUT_ROOT / "icons" / f"{icon_name}.png"))
 
-        # 5. Verify SHA-256 of ALL 18 originals untouched
-        for src, *_ in raster_jobs:
-            assert sha256_file(src) == hashes_before[str(src)], f"Original modified: {src}"
+            rasterize_svgs_via_edge(svg_jobs, tmp_dir)
 
-        # 6. Render Preview Sheet 1: Background Removal Before/After + Batch 1 Showcase
-        preview1_html = build_preview1_html()
-        render_html_screenshot(
-            preview1_html,
-            PREVIEWS_DIR / "phase2d1-01-batch1-and-bg-removal.png",
-            1280,
-            1260,
-            tmp_dir,
+            for name, _, rw, rh, dst in svg_jobs:
+                out_sz = optimize_png_lossless(dst, opaque_rgb=False)
+                total_out_vector += out_sz
+                vector_rows.append({
+                    "name": name,
+                    "dst": dst.relative_to(OUT_ROOT).as_posix(),
+                    "size_px": f"{rw // 3}x{rh // 3}",
+                    "out_kb": round(out_sz / 1024, 2),
+                })
+
+        # 5. Verify SHA-256 of ALL 58 source originals untouched
+        for src in all_source_paths:
+            assert sha256_file(src) == source_hashes_before[str(src)], f"Original modified: {src}"
+
+        # 6. Verify SHA-256 of ALL 42 Phase 2D.1 runtime PNGs untouched when scope == 2d2
+        if args.scope == "2d2":
+            for p_str, expected_hash in preserved_runtime_hashes_before.items():
+                assert sha256_file(Path(p_str)) == expected_hash, f"Phase 2D.1 runtime PNG modified: {p_str}"
+
+        # 7. Render previews for the selected scope
+        if args.scope in ("2d1", "all"):
+            render_html_screenshot(
+                build_preview1_html(),
+                PREVIEWS_DIR / "phase2d1-01-batch1-and-bg-removal.png",
+                1280,
+                1260,
+                tmp_dir,
+            )
+            render_html_screenshot(
+                build_preview2_html(),
+                PREVIEWS_DIR / "phase2d1-02-wordmark-and-ui-icons.png",
+                1280,
+                1060,
+                tmp_dir,
+            )
+
+        if args.scope in ("2d2", "all"):
+            render_html_screenshot(
+                build_preview_2d2_grid_html(),
+                PREVIEWS_DIR / "phase2d2-01-40-assets-grid.png",
+                1400,
+                1720,
+                tmp_dir,
+            )
+            render_html_screenshot(
+                build_preview_2d2_qa_html(),
+                PREVIEWS_DIR / "phase2d2-02-raw-cooked-and-scales.png",
+                1320,
+                1380,
+                tmp_dir,
+            )
+
+        # Measure full runtime directory totals after processing
+        all_runtime_pngs = sorted(OUT_ROOT.rglob("*.png"))
+        total_runtime_bytes = sum(p.stat().st_size for p in all_runtime_pngs)
+        preserved_bytes = (
+            sum(Path(p).stat().st_size for p in preserved_runtime_hashes_before.keys())
+            if args.scope == "2d2"
+            else 0
         )
 
-        # 7. Render Preview Sheet 2: Wordmark Variants A & B (24/28/36dp) + 21 UI Icons
-        preview2_html = build_preview2_html()
-        render_html_screenshot(
-            preview2_html,
-            PREVIEWS_DIR / "phase2d1-02-wordmark-and-ui-icons.png",
-            1280,
-            1060,
-            tmp_dir,
-        )
-
-        # Print structured summary
         summary = {
-            "originals_sha256_intact": True,
-            "watercolor_count": len(report_rows),
-            "vector_count": len(vector_rows),
-            "total_runtime_files": len(report_rows) + len(vector_rows),
-            "total_orig_kb": round(total_orig / 1024, 1),
-            "total_watercolor_kb": round(total_out_watercolor / 1024, 1),
-            "total_vector_kb": round(total_out_vector / 1024, 1),
-            "total_runtime_kb": round((total_out_watercolor + total_out_vector) / 1024, 1),
-            "watercolor": report_rows,
-            "vectors": vector_rows,
+            "scope": args.scope,
+            "sources_58_sha256_intact": True,
+            "existing_42_runtime_sha256_intact": args.scope == "2d2",
+            "processed_raster_count": len(report_rows),
+            "processed_vector_count": len(vector_rows),
+            "total_runtime_png_count": len(all_runtime_pngs),
+            "preserved_42_kb": round(preserved_bytes / 1024, 1),
+            "processed_raster_orig_kb": round(total_orig / 1024, 1),
+            "processed_raster_out_kb": round(total_out_processed / 1024, 1),
+            "processed_vector_out_kb": round(total_out_vector / 1024, 1),
+            "total_runtime_kb": round(total_runtime_bytes / 1024, 1),
+            "total_runtime_mb": round(total_runtime_bytes / (1024 * 1024), 2),
+            "processed": report_rows,
         }
         print(json.dumps(summary, ensure_ascii=False, indent=2))
     finally:
@@ -1097,6 +1218,171 @@ def build_preview2_html() -> str:
 
     <h2>2. Toàn Bộ 21 UI Icons Chức Năng (Monoline 64×64px #FFFFFF — Nền đậm #214E39 cho trạng thái Active Fill)</h2>
     <div class="ic-grid">{"".join(icon_cells)}</div>
+    </body></html>"""
+
+
+def build_preview_2d2_grid_html() -> str:
+    p0_refs = [
+        ("01-pho-bo (P0)", OUT_ROOT / "dishes" / "pho-bo.png"),
+        ("02-uc-ga raw (P0)", OUT_ROOT / "ingredients" / "chicken-breast.png"),
+        ("03-trung (P0)", OUT_ROOT / "ingredients" / "eggs.png"),
+        ("04-com-trang (P0)", OUT_ROOT / "ingredients" / "white-rice.png"),
+        ("05-chuoi (P0)", OUT_ROOT / "ingredients" / "banana.png"),
+        ("06-thit-kho (P0)", OUT_ROOT / "pots" / "thit-kho-trung.png"),
+    ]
+    ref_cards = "".join(
+        f'<div class="ref-card"><img src="{_img_data_uri(p)}" width="52" height="52"/><div class="name">{lbl}</div></div>'
+        for lbl, p in p0_refs
+    )
+
+    sections = []
+    for batch_name in ("Batch 2", "Batch 3", "Batch 4A", "Batch 4B"):
+        items = [(src, dst) for b, src, dst in PHASE_2D2_RASTER_JOBS if b == batch_name]
+        cards = []
+        for _, dst in items:
+            u = _img_data_uri(dst)
+            kb = round(dst.stat().st_size / 1024, 1)
+            cards.append(
+                f"""<div class="card">
+                  <div class="swatches">
+                    <div class="sw ivory"><img src="{u}" width="58" height="58"/></div>
+                    <div class="sw surface"><img src="{u}" width="48" height="48"/></div>
+                    <div class="sw forest"><img src="{u}" width="44" height="44"/></div>
+                    <div class="sw surface"><img src="{u}" width="32" height="32"/></div>
+                  </div>
+                  <div class="name">{dst.stem}</div>
+                  <div class="meta">256×256 · {kb} KB (Lossless)</div>
+                </div>"""
+            )
+        sections.append(f'<h2>{batch_name} ({len(items)} PNG runtime)</h2><div class="grid">{"".join(cards)}</div>')
+
+    return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+    body{{margin:0;padding:20px;background:#F7F5EE;color:#263D2E;font-family:'Segoe UI',sans-serif;}}
+    h1{{margin:0 0 6px;font-size:20px;color:#214E39;}}
+    .sub{{font-size:12px;color:#5D7064;margin-bottom:14px;}}
+    h2{{margin:14px 0 8px;font-size:14px;color:#214E39;border-bottom:1px solid #DCE8D2;padding-bottom:4px;}}
+    .ref-row{{display:flex;gap:10px;margin-bottom:10px;}}
+    .ref-card{{background:#FCFBF7;border:1px solid #E5E1D5;border-radius:12px;padding:8px 12px;text-align:center;flex:1;}}
+    .grid{{display:grid;grid-template-columns:repeat(5, 1fr);gap:8px;}}
+    .card{{background:#FCFBF7;border:1px solid #E5E1D5;border-radius:12px;padding:8px;text-align:center;}}
+    .swatches{{display:flex;align-items:center;justify-content:center;gap:4px;margin-bottom:4px;}}
+    .sw{{border-radius:8px;padding:3px;display:flex;align-items:center;justify-content:center;}}
+    .ivory{{background:#F7F5EE;}}
+    .surface{{background:#FCFBF7;border:1px solid #EFECE2;}}
+    .forest{{background:#214E39;}}
+    .name{{font-size:11px;font-weight:700;color:#263D2E;}}
+    .meta{{font-size:9.5px;color:#5D7064;margin-top:2px;}}
+    </style></head><body>
+    <h1>Phase 2D.2 — Preview 40 PNG Runtime Mới (Batch 2–4B · 32-bit Lossless D10)</h1>
+    <div class="sub">Chính file PNG runtime trong apps/mobile/assets/illustrations/ trên 3 nền (#F7F5EE · #FCFBF7 · #214E39) và 4 cỡ (58 / 48 / 44 / 32dp) đối chiếu 6 mẫu chuẩn Phase 2D.1.</div>
+    <div class="ref-row">{ref_cards}</div>
+    {"".join(sections)}
+    </body></html>"""
+
+
+def build_preview_2d2_qa_html() -> str:
+    pairs = [
+        ("Ức gà Sống vs Chín", "ingredients/chicken-breast.png", "Sống (P0)", "ingredients/chicken-breast-cooked.png", "Chín (Batch 2)"),
+        ("Thịt ba chỉ Sống vs Chín", "ingredients/pork-belly.png", "Sống (Batch 2)", "ingredients/pork-cooked.png", "Chín (Batch 2)"),
+        ("Thịt bò Sống vs Chín", "ingredients/beef.png", "Sống (Batch 2)", "ingredients/beef-cooked.png", "Chín (Batch 2)"),
+        ("Trứng luộc vs Ốp la", "ingredients/eggs.png", "Nguyên/Luộc (P0)", "ingredients/egg-fried.png", "Ốp la (Batch 2)"),
+        ("Gạo tẻ Sống vs Cơm Chín", "ingredients/rice-grain.png", "Gạo sống (Batch 3)", "ingredients/white-rice.png", "Cơm chín (P0)"),
+        ("Rau lá Sống vs Luộc Chín", "ingredients/leafy-greens.png", "Rau sống (Batch 4A)", "ingredients/leafy-greens-boiled.png", "Rau luộc (Batch 4A)"),
+    ]
+    pair_cards = "".join(
+        f"""<div class="pair-card">
+          <div class="pair-title">{title}</div>
+          <div class="pair-row">
+            <div class="pair-col"><img src="{_img_data_uri(OUT_ROOT / p1)}" width="56" height="56"/><span>{l1}</span></div>
+            <div class="vs">vs</div>
+            <div class="pair-col"><img src="{_img_data_uri(OUT_ROOT / p2)}" width="56" height="56"/><span>{l2}</span></div>
+          </div>
+        </div>"""
+        for title, p1, l1, p2, l2 in pairs
+    )
+
+    fallbacks = [
+        ("fallback_protein_group", "fallbacks/protein-group.png"),
+        ("fallback_carb_group", "fallbacks/carb-group.png"),
+        ("fallback_pot_clay", "fallbacks/pot-clay.png"),
+    ]
+    fb_cards = "".join(
+        f"""<div class="fb-card">
+          <div class="pair-title">{fid}</div>
+          <div class="fb-swatches">
+            <div class="sw ivory"><img src="{_img_data_uri(OUT_ROOT / rel)}" width="56" height="56"/><span>#F7F5EE</span></div>
+            <div class="sw surface"><img src="{_img_data_uri(OUT_ROOT / rel)}" width="56" height="56"/><span>#FCFBF7</span></div>
+            <div class="sw forest"><img src="{_img_data_uri(OUT_ROOT / rel)}" width="56" height="56"/><span style="color:#F7F5EE;">#214E39</span></div>
+          </div>
+        </div>"""
+        for fid, rel in fallbacks
+    )
+
+    pots = [
+        ("pot_thit_kho_trung (P0)", "pots/thit-kho-trung.png"),
+        ("pot_ca_kho_to", "pots/ca-kho-to.png"),
+        ("pot_canh_rau", "pots/canh-rau.png"),
+        ("pot_canh_chua", "pots/canh-chua.png"),
+        ("pot_mon_xao", "pots/mon-xao.png"),
+        ("fallback_pot_clay", "fallbacks/pot-clay.png"),
+    ]
+    pot_cards = "".join(
+        f'<div class="pot-card"><img src="{_img_data_uri(OUT_ROOT / rel)}" width="58" height="58"/><div class="name">{lbl}</div></div>'
+        for lbl, rel in pots
+    )
+
+    scale_assets = [
+        ("Ức gà chín", "ingredients/chicken-breast-cooked.png"),
+        ("Cá hồi", "ingredients/salmon.png"),
+        ("Gạo tẻ", "ingredients/rice-grain.png"),
+        ("Sữa tươi", "ingredients/milk-carton.png"),
+        ("Cá kho tộ", "pots/ca-kho-to.png"),
+    ]
+    scale_rows = "".join(
+        f"""<div class="scale-row">
+          <div class="scale-lbl">{lbl}</div>
+          {"".join(f'<div class="scale-cell"><img src="{_img_data_uri(OUT_ROOT / rel)}" width="{sz}" height="{sz}"/><span>{sz}dp</span></div>' for sz in (32, 44, 48, 52, 58))}
+        </div>"""
+        for lbl, rel in scale_assets
+    )
+
+    return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+    body{{margin:0;padding:22px;background:#F7F5EE;color:#263D2E;font-family:'Segoe UI',sans-serif;}}
+    h1{{margin:0 0 6px;font-size:20px;color:#214E39;}}
+    .sub{{font-size:12px;color:#5D7064;margin-bottom:14px;}}
+    h2{{margin:16px 0 8px;font-size:14px;color:#214E39;border-bottom:1px solid #DCE8D2;padding-bottom:4px;}}
+    .pair-grid{{display:grid;grid-template-columns:repeat(3, 1fr);gap:10px;}}
+    .pair-card{{background:#FCFBF7;border:1px solid #E5E1D5;border-radius:14px;padding:10px;}}
+    .pair-title{{font-size:12px;font-weight:700;color:#214E39;margin-bottom:8px;text-align:center;}}
+    .pair-row{{display:flex;align-items:center;justify-content:space-around;}}
+    .pair-col{{display:flex;flex-direction:column;align-items:center;gap:4px;font-size:10.5px;color:#5D7064;}}
+    .vs{{font-size:11px;font-weight:800;color:#5D7064;}}
+    .fb-grid{{display:grid;grid-template-columns:repeat(3, 1fr);gap:10px;}}
+    .fb-card{{background:#FCFBF7;border:1px solid #E5E1D5;border-radius:14px;padding:10px;}}
+    .fb-swatches{{display:flex;justify-content:space-between;gap:6px;}}
+    .sw{{flex:1;border-radius:10px;padding:8px 4px;display:flex;flex-direction:column;align-items:center;gap:4px;font-size:10px;}}
+    .ivory{{background:#F7F5EE;border:1px solid #E5E1D5;}}
+    .surface{{background:#FCFBF7;border:1px solid #E5E1D5;}}
+    .forest{{background:#214E39;}}
+    .pot-grid{{display:grid;grid-template-columns:repeat(6, 1fr);gap:10px;}}
+    .pot-card{{background:#FCFBF7;border:1px solid #E5E1D5;border-radius:14px;padding:10px 6px;text-align:center;}}
+    .name{{font-size:10.5px;font-weight:700;color:#263D2E;margin-top:4px;}}
+    .scale-wrap{{background:#FCFBF7;border:1px solid #E5E1D5;border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:8px;}}
+    .scale-row{{display:flex;align-items:flex-end;gap:18px;border-bottom:1px solid #EFECE2;padding-bottom:6px;}}
+    .scale-row:last-child{{border-bottom:none;padding-bottom:0;}}
+    .scale-lbl{{width:110px;font-size:12px;font-weight:700;color:#214E39;align-self:center;}}
+    .scale-cell{{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:10px;color:#5D7064;}}
+    </style></head><body>
+    <h1>Phase 2D.2 — Đối Chiếu Sống/Chín, 3 Fallback Mới (3 Nền), 5 Món Nồi & Thang 32–58dp</h1>
+    <div class="sub">Chính các file PNG runtime sau xử lý tại apps/mobile/assets/illustrations/ · D10 32-bit Lossless · D11 Raw/Cooked Integrity · D12 Fallback IDs</div>
+    <h2>1. 6 Cặp Sống / Chín (Phân biệt trực quan rõ ràng)</h2>
+    <div class="pair-grid">{pair_cards}</div>
+    <h2>2. 3 Fallback Mới Trên 3 Nền Màu (#F7F5EE · #FCFBF7 · #214E39)</h2>
+    <div class="fb-grid">{fb_cards}</div>
+    <h2>3. Bộ 5 Món Nồi + Nồi Đất Fallback (58dp)</h2>
+    <div class="pot-grid">{pot_cards}</div>
+    <h2>4. Thang Kích Thước 32 · 44 · 48 · 52 · 58dp (gồm các ảnh màu sáng & tỉ lệ ngang)</h2>
+    <div class="scale-wrap">{scale_rows}</div>
     </body></html>"""
 
 

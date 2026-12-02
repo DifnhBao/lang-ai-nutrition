@@ -17,7 +17,7 @@ const __dirname = path.dirname(__filename);
 const MOBILE_ROOT = path.resolve(__dirname, '..');
 const REPO_ROOT = path.resolve(MOBILE_ROOT, '..', '..');
 
-test('assetRegistry.ts: every static require() file physically exists and has no duplicate keys', () => {
+test('assetRegistry.ts: all 82 static require() files exist, no duplicates, no dynamic/remote/P2 refs', () => {
   const registryPath = path.join(MOBILE_ROOT, 'src', 'assets', 'assetRegistry.ts');
   const src = fs.readFileSync(registryPath, 'utf8');
 
@@ -28,8 +28,15 @@ test('assetRegistry.ts: every static require() file physically exists and has no
     reqPaths.push(match[1]);
   }
 
-  // 14 illustrations + 5 editorial/deco/avatar + 2 wordmark variants + 21 UI icons = 42 files
-  assert.equal(reqPaths.length, 42, `Expected 42 static require() calls, got ${reqPaths.length}`);
+  // 54 illustrations (6 dishes + 37 ingredients + 5 pots + 6 fallbacks) + 5 editorial/deco/avatar + 2 wordmark + 21 UI icons = 82
+  assert.equal(reqPaths.length, 82, `Expected 82 static require() calls, got ${reqPaths.length}`);
+  assert.equal(AVAILABLE_ILLUSTRATION_IDS.size, 54, `Expected 54 AvailableIllustrationId, got ${AVAILABLE_ILLUSTRATION_IDS.size}`);
+
+  // Strip comments before checking for dynamic require() or remote URLs
+  const codeOnly = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  assert.equal(/require\(\s*[^'"]/.test(codeOnly), false, 'Dynamic require() detected in assetRegistry.ts');
+  assert.equal(/https?:\/\//.test(codeOnly), false, 'Remote URL detected in assetRegistry.ts');
+  assert.equal(/merchants\/|vn-|pro\//i.test(codeOnly), false, 'P2/M6 or vnlogos Pro asset path detected in assetRegistry.ts');
 
   const seenPaths = new Set();
   for (const rel of reqPaths) {
@@ -52,7 +59,7 @@ test('assetRegistry.ts: every static require() file physically exists and has no
   }
 });
 
-test('foods_v1.csv: source_ref is unique for all 80 rows and every row resolves safely', () => {
+test('foods_v1.csv: all 80 rows resolve identically via source_ref and via name+state with honest D11 coverage', () => {
   const csvPath = path.join(REPO_ROOT, 'tools', 'data', 'foods_v1.csv');
   const lines = fs.readFileSync(csvPath, 'utf8').trim().split(/\r?\n/);
   const headers = lines[0].split(',');
@@ -85,126 +92,199 @@ test('foods_v1.csv: source_ref is unique for all 80 rows and every row resolves 
       `Missing SOURCE_REF_ASSET_MAP entry for ${sourceRef} (${name})`,
     );
 
-    const res = resolveFoodIllustration({ name, kind, state, sourceRef });
+    const byRef = resolveFoodIllustration({ name, kind, state, sourceRef });
+    const byName = resolveFoodIllustration({ name, kind, state });
+
     assert.equal(
-      AVAILABLE_ILLUSTRATION_IDS.has(res.assetId),
+      AVAILABLE_ILLUSTRATION_IDS.has(byRef.assetId),
       true,
-      `Returned non-existent assetId ${res.assetId} for ${name}`,
+      `Returned non-existent assetId ${byRef.assetId} for ${name}`,
     );
-    if (res.matchLevel === 'exact') exactCnt++;
-    else if (res.matchLevel === 'representative') reprCnt++;
+    assert.equal(
+      AVAILABLE_ILLUSTRATION_IDS.has(byName.assetId),
+      true,
+      `Returned non-existent assetId ${byName.assetId} (by name) for ${name}`,
+    );
+    assert.equal(
+      byName.assetId,
+      byRef.assetId,
+      `Name+state resolution mismatch for "${name}" (${state}, ${sourceRef}): byName=${byName.assetId} vs byRef=${byRef.assetId}`,
+    );
+
+    if (byRef.matchLevel === 'exact') exactCnt++;
+    else if (byRef.matchLevel === 'representative') reprCnt++;
     else fbCnt++;
   }
 
-  // Phase 2D.1 actual DB coverage: 5 exact (uc ga song, trung ga, trung ga luoc, com trang, chuoi tieu),
-  // 3 representative (long trang trung, trung vit, trung vit luoc), 72 safe fallbacks waiting for Batch 2-4B.
-  assert.equal(exactCnt, 5);
-  assert.equal(reprCnt, 3);
-  assert.equal(fbCnt, 72);
+  // Phase 2D.2 honest D11 coverage: 40 Exact / 33 Representative / 7 Intentional Safe Fallbacks
+  // (Tôm thẻ tươi raw + 5 cooked fish + Đậu phụ chiên -> fallback_protein_group).
+  assert.equal(exactCnt, 40);
+  assert.equal(reprCnt, 33);
+  assert.equal(fbCnt, 7);
 });
 
-test('Raw vs Cooked integrity: NEVER show raw chicken for cooked chicken or cooked rice for raw grain', () => {
-  // Ức gà sống -> Exact raw chicken
-  const rawChickenByRef = resolveFoodIllustration({
-    name: 'Ức gà phi lê',
-    sourceRef: 'FDC-171077',
-    state: 'raw',
-  });
-  assert.equal(rawChickenByRef.assetId, 'ing_chicken_breast');
-  assert.equal(rawChickenByRef.matchLevel, 'exact');
+test('Raw vs Cooked integrity (D11): strict visual separation across poultry, pork, beef, eggs, rice, greens, shrimp, fish, tofu', () => {
+  // 1. Poultry (D11.1)
+  assert.equal(
+    resolveFoodIllustration({ name: 'Ức gà phi lê', sourceRef: 'FDC-171077', state: 'raw' }).assetId,
+    'ing_chicken_breast',
+  );
+  assert.equal(
+    resolveFoodIllustration({ name: 'Ức gà luộc', sourceRef: 'FDC-171477', state: 'cooked' }).assetId,
+    'ing_chicken_breast_cooked',
+  );
+  assert.equal(
+    resolveFoodIllustration({ name: 'Ức gà áp chảo', state: 'cooked' }).assetId,
+    'ing_chicken_breast_cooked',
+  );
+  assert.equal(
+    resolveFoodIllustration({ name: 'Cánh gà có xương', sourceRef: 'VN-P02', state: 'raw' }).assetId,
+    'ing_chicken_drumstick',
+  );
+  assert.equal(
+    resolveFoodIllustration({ name: 'Cánh gà nướng', sourceRef: 'FDC-172393', state: 'cooked' }).assetId,
+    'ing_chicken_breast_cooked',
+  );
+  assert.equal(
+    resolveFoodIllustration({ name: 'Cánh gà nướng', state: 'cooked' }).assetId,
+    'ing_chicken_breast_cooked',
+  );
 
-  // Ức gà luộc (by sourceRef and by name) -> MUST NOT return ing_chicken_breast
-  const cookedChickenByRef = resolveFoodIllustration({
-    name: 'Ức gà luộc',
-    sourceRef: 'FDC-171477',
-    state: 'cooked',
-  });
-  assert.notEqual(cookedChickenByRef.assetId, 'ing_chicken_breast');
-  assert.equal(cookedChickenByRef.assetId, 'fallback_meal_bowl');
-  assert.equal(cookedChickenByRef.isReadyInCurrentBuild, false);
+  // 2. Pork & Beef
+  assert.equal(resolveFoodIllustration({ name: 'Thịt ba chỉ', state: 'raw' }).assetId, 'ing_pork_belly');
+  assert.equal(resolveFoodIllustration({ name: 'Thịt ba chỉ chín', state: 'cooked' }).assetId, 'ing_pork_cooked');
+  assert.equal(resolveFoodIllustration({ name: 'Thịt thăn heo', state: 'raw' }).assetId, 'ing_pork_lean');
+  assert.equal(resolveFoodIllustration({ name: 'Thịt bò thăn', state: 'raw' }).assetId, 'ing_beef');
+  assert.equal(resolveFoodIllustration({ name: 'Thịt bò chín', state: 'cooked' }).assetId, 'ing_beef_cooked');
 
-  const cookedChickenByName = resolveFoodIllustration({
-    name: 'Ức gà áp chảo',
-    state: 'cooked',
-  });
-  assert.notEqual(cookedChickenByName.assetId, 'ing_chicken_breast');
-  assert.equal(cookedChickenByName.assetId, 'fallback_meal_bowl');
+  // 3. Rice vs Raw grain
+  assert.equal(
+    resolveFoodIllustration({ name: 'Cơm trắng', sourceRef: 'VN-C01C', state: 'cooked' }).assetId,
+    'ing_white_rice',
+  );
+  assert.equal(
+    resolveFoodIllustration({ name: 'Gạo tẻ', sourceRef: 'VN-C01', state: 'raw' }).assetId,
+    'ing_rice_grain',
+  );
+  assert.equal(resolveFoodIllustration({ name: 'Gạo ST25', state: 'raw' }).assetId, 'ing_rice_grain');
 
-  // Cơm trắng (cooked) -> Exact cooked rice bowl
-  const cookedRice = resolveFoodIllustration({
-    name: 'Cơm trắng',
-    sourceRef: 'VN-C01C',
-    state: 'cooked',
-  });
-  assert.equal(cookedRice.assetId, 'ing_white_rice');
-  assert.equal(cookedRice.matchLevel, 'exact');
+  // 4. Boiled egg vs Fried egg
+  assert.equal(resolveFoodIllustration({ name: 'Trứng gà luộc', state: 'cooked' }).assetId, 'ing_eggs');
+  assert.equal(resolveFoodIllustration({ name: 'Trứng gà ốp la', state: 'cooked' }).assetId, 'ing_egg_fried');
 
-  // Gạo tẻ (raw) -> MUST NOT return ing_white_rice
-  const rawGrainByRef = resolveFoodIllustration({
-    name: 'Gạo tẻ',
-    sourceRef: 'VN-C01',
-    state: 'raw',
-  });
-  assert.notEqual(rawGrainByRef.assetId, 'ing_white_rice');
-  assert.equal(rawGrainByRef.assetId, 'fallback_meal_bowl');
+  // 5. Leafy greens raw vs boiled
+  assert.equal(resolveFoodIllustration({ name: 'Rau muống sống', state: 'raw' }).assetId, 'ing_leafy_greens');
+  assert.equal(resolveFoodIllustration({ name: 'Rau muống luộc', state: 'cooked' }).assetId, 'ing_leafy_greens_boiled');
 
-  const rawGrainByName = resolveFoodIllustration({ name: 'Gạo ST25', state: 'raw' });
-  assert.notEqual(rawGrainByName.assetId, 'ing_white_rice');
-  assert.equal(rawGrainByName.assetId, 'fallback_meal_bowl');
+  // 6. Shrimp (D11.2): cooked shrimp = ing_shrimp (exact), raw shrimp = fallback_protein_group (NEVER ing_shrimp)
+  const cookedShrimp = resolveFoodIllustration({ name: 'Tôm luộc', sourceRef: 'FDC-175180', state: 'cooked' });
+  assert.equal(cookedShrimp.assetId, 'ing_shrimp');
+  assert.equal(cookedShrimp.matchLevel, 'exact');
 
-  // Trứng gà ốp la -> MUST NOT return whole/boiled egg
-  const friedEgg = resolveFoodIllustration({ name: 'Trứng gà ốp la', state: 'cooked' });
-  assert.notEqual(friedEgg.assetId, 'ing_eggs');
-  assert.equal(friedEgg.assetId, 'fallback_meal_bowl');
+  const rawShrimpByRef = resolveFoodIllustration({ name: 'Tôm thẻ tươi', sourceRef: 'VN-F05', state: 'raw' });
+  assert.notEqual(rawShrimpByRef.assetId, 'ing_shrimp');
+  assert.equal(rawShrimpByRef.assetId, 'fallback_protein_group');
+  assert.equal(rawShrimpByRef.matchLevel, 'fallback');
+
+  const rawShrimpByName = resolveFoodIllustration({ name: 'Tôm thẻ tươi', state: 'raw' });
+  assert.notEqual(rawShrimpByName.assetId, 'ing_shrimp');
+  assert.equal(rawShrimpByName.assetId, 'fallback_protein_group');
+
+  // 7. Cooked fish & fried tofu (D11.3): NEVER use raw fish or raw white tofu images
+  const intentionalFallbacks = [
+    { name: 'Cá basa chín', sourceRef: 'VN-F01C', state: 'cooked', forbidden: 'ing_fish_white_fillet' },
+    { name: 'Cá hồi áp chảo', sourceRef: 'FDC-175168', state: 'cooked', forbidden: 'ing_salmon' },
+    { name: 'Cá nục chín', sourceRef: 'VN-F02C', state: 'cooked', forbidden: 'ing_fish_whole' },
+    { name: 'Cá diêu hồng chín', sourceRef: 'FDC-175177', state: 'cooked', forbidden: 'ing_fish_whole' },
+    { name: 'Cá chim chín', sourceRef: 'VN-F04C', state: 'cooked', forbidden: 'ing_fish_whole' },
+    { name: 'Đậu phụ chiên', sourceRef: 'VN-D01C', state: 'cooked', forbidden: 'ing_tofu' },
+  ];
+  for (const tc of intentionalFallbacks) {
+    const rRef = resolveFoodIllustration({ name: tc.name, sourceRef: tc.sourceRef, state: tc.state });
+    const rName = resolveFoodIllustration({ name: tc.name, state: tc.state });
+    assert.notEqual(rRef.assetId, tc.forbidden, `${tc.name} (by ref) must not use raw image ${tc.forbidden}`);
+    assert.notEqual(rName.assetId, tc.forbidden, `${tc.name} (by name) must not use raw image ${tc.forbidden}`);
+    assert.equal(rRef.assetId, 'fallback_protein_group');
+    assert.equal(rName.assetId, 'fallback_protein_group');
+    assert.equal(rRef.matchLevel, 'fallback');
+  }
 });
 
-test('Alias conflict protection: dishes never collide with ingredients or each other', () => {
+test('Alias conflict protection: dishes, plain bread, noodles, seasoning never collide', () => {
   assert.equal(resolveFoodIllustration({ name: 'Cơm tấm sườn bì chả' }).assetId, 'dish_com_tam');
   assert.equal(resolveFoodIllustration({ name: 'Cơm gà xối mỡ' }).assetId, 'dish_com_ga');
   assert.equal(resolveFoodIllustration({ name: 'Bún bò Huế' }).assetId, 'dish_bun_bo_hue');
   assert.equal(resolveFoodIllustration({ name: 'Phở bò tái nạm' }).assetId, 'dish_pho_bo');
   assert.equal(resolveFoodIllustration({ name: 'Trà đá' }).assetId, 'dish_tra_da');
 
-  // Bánh mì thịt vs bánh mì không / nguyên cám
+  // Bánh mì thịt vs bánh mì không nhân / trắng / nguyên cám
   assert.equal(resolveFoodIllustration({ name: 'Bánh mì thịt' }).assetId, 'dish_banh_mi_thit');
-  assert.notEqual(
+  assert.equal(resolveFoodIllustration({ name: 'banh mi thit' }).assetId, 'dish_banh_mi_thit');
+  assert.equal(
     resolveFoodIllustration({ name: 'Bánh mì trắng Việt Nam', sourceRef: 'VN-C05' }).assetId,
-    'dish_banh_mi_thit',
+    'ing_bread',
   );
+  assert.equal(resolveFoodIllustration({ name: 'Bánh mì không nhân' }).assetId, 'ing_bread');
+  assert.equal(resolveFoodIllustration({ name: 'banh mi khong nhan' }).assetId, 'ing_bread');
   assert.equal(
     resolveFoodIllustration({
       name: 'Bánh mì nguyên cám',
       kind: 'packaged',
       sourceRef: 'FDC-172688',
     }).assetId,
-    'fallback_packaged_item',
+    'ing_bread',
   );
+
+  // Bún tươi & Bánh phở tươi (có dấu & không dấu)
+  assert.equal(resolveFoodIllustration({ name: 'Bún tươi' }).assetId, 'ing_fresh_noodles');
+  assert.equal(resolveFoodIllustration({ name: 'bun tuoi' }).assetId, 'ing_fresh_noodles');
+  assert.equal(resolveFoodIllustration({ name: 'Bánh phở tươi' }).assetId, 'ing_fresh_noodles');
+  assert.equal(resolveFoodIllustration({ name: 'banh pho tuoi' }).assetId, 'ing_fresh_noodles');
+
+  // Mì chính vs Mì tôm (có dấu & không dấu)
+  assert.equal(resolveFoodIllustration({ name: 'Mì chính' }).assetId, 'ing_seasoning');
+  assert.equal(resolveFoodIllustration({ name: 'mi chinh' }).assetId, 'ing_seasoning');
+  assert.equal(resolveFoodIllustration({ name: 'Mì tôm' }).assetId, 'fallback_meal_bowl');
+  assert.equal(resolveFoodIllustration({ name: 'mi tom' }).assetId, 'fallback_meal_bowl');
 });
 
-test('Pots, labels, unknown foods, and empty/null inputs never crash and return valid fallback', () => {
+test('Pots, category fallbacks (D12), labels, unknown foods, and empty/null inputs never crash', () => {
+  // All 5 pots + fallback_pot_clay
   assert.equal(resolvePotIllustration('Thịt kho trứng').assetId, 'pot_thit_kho_trung');
-  assert.equal(resolvePotIllustration('Cá kho tộ').assetId, 'fallback_meal_bowl');
-  assert.equal(resolvePotIllustration('').assetId, 'fallback_meal_bowl');
-  assert.equal(resolvePotIllustration(null).assetId, 'fallback_meal_bowl');
+  assert.equal(resolvePotIllustration('Cá kho tộ').assetId, 'pot_ca_kho_to');
+  assert.equal(resolvePotIllustration('Canh rau ngót thịt bằm').assetId, 'pot_canh_rau');
+  assert.equal(resolvePotIllustration('Canh chua cá').assetId, 'pot_canh_chua');
+  assert.equal(resolvePotIllustration('Thịt bò xào bông cải').assetId, 'pot_mon_xao');
+  assert.equal(resolvePotIllustration('Thịt kho tiêu').assetId, 'fallback_pot_clay');
+  assert.equal(resolvePotIllustration('').assetId, 'fallback_pot_clay');
+  assert.equal(resolvePotIllustration(null).assetId, 'fallback_pot_clay');
+  assert.equal(resolvePotIllustration(undefined).assetId, 'fallback_pot_clay');
 
+  // Labels, cooked leafy greens, unknown/empty/null
   assert.equal(
     resolveFoodIllustration({ name: 'Sữa hạt óc chó', source: 'label' }).assetId,
     'fallback_packaged_item',
   );
-  assert.equal(resolveFoodIllustration({ name: 'Rau muống xào tỏi' }).assetId, 'fallback_veg_basket');
+  // Phase 2D.2 upgrade: Rau muống xào tỏi now resolves to cooked leafy greens (ing_leafy_greens_boiled)
+  assert.equal(resolveFoodIllustration({ name: 'Rau muống xào tỏi' }).assetId, 'ing_leafy_greens_boiled');
   assert.equal(resolveFoodIllustration({ name: 'Món ăn chưa từng có' }).assetId, 'fallback_meal_bowl');
   assert.equal(resolveFoodIllustration({ name: '' }).assetId, 'fallback_meal_bowl');
   assert.equal(resolveFoodIllustration(null).assetId, 'fallback_meal_bowl');
   assert.equal(resolveFoodIllustration(undefined).assetId, 'fallback_meal_bowl');
 
+  // Category fallbacks (D12)
   assert.equal(resolveCategoryIllustration('packaged'), 'fallback_packaged_item');
   assert.equal(resolveCategoryIllustration('produce'), 'fallback_veg_basket');
+  assert.equal(resolveCategoryIllustration('protein'), 'fallback_protein_group');
+  assert.equal(resolveCategoryIllustration('carb'), 'fallback_carb_group');
+  assert.equal(resolveCategoryIllustration('pot'), 'fallback_pot_clay');
   assert.equal(resolveCategoryIllustration('meal'), 'fallback_meal_bowl');
+  assert.equal(resolveCategoryIllustration(null), 'fallback_meal_bowl');
   assert.equal(normalizeViName('  Đậu Phụ   Trắng!! '), 'dau phu trang');
 });
 
 test('source_ref conflict guard: state or food-name contradiction falls back safely to neutral asset', () => {
-  // 1. source_ref đúng (ức gà sống FDC-171077) nhưng state mâu thuẫn (cooked) -> KHÔNG trả ức gà sống
+  // 1. Raw chicken ref + cooked state -> fallback
   const rawRefCookedState = resolveFoodIllustration({
     name: 'Ức gà phi lê',
     sourceRef: 'FDC-171077',
@@ -214,7 +294,7 @@ test('source_ref conflict guard: state or food-name contradiction falls back saf
   assert.equal(rawRefCookedState.assetId, 'fallback_meal_bowl');
   assert.equal(rawRefCookedState.matchLevel, 'fallback');
 
-  // 2. source_ref (ức gà sống FDC-171077) nhưng tên nói rõ là chín -> KHÔNG trả ức gà sống
+  // 2. Raw chicken ref + cooked name -> fallback
   const rawRefCookedName = resolveFoodIllustration({
     name: 'Ức gà luộc',
     sourceRef: 'FDC-171077',
@@ -222,7 +302,7 @@ test('source_ref conflict guard: state or food-name contradiction falls back saf
   assert.notEqual(rawRefCookedName.assetId, 'ing_chicken_breast');
   assert.equal(rawRefCookedName.assetId, 'fallback_meal_bowl');
 
-  // 3. source_ref cơm trắng chín (VN-C01C) nhưng state='raw' -> KHÔNG trả cơm trắng chín
+  // 3. Cooked rice ref + raw state -> fallback
   const cookedRiceRefRawState = resolveFoodIllustration({
     name: 'Cơm trắng',
     sourceRef: 'VN-C01C',
@@ -231,7 +311,7 @@ test('source_ref conflict guard: state or food-name contradiction falls back saf
   assert.notEqual(cookedRiceRefRawState.assetId, 'ing_white_rice');
   assert.equal(cookedRiceRefRawState.assetId, 'fallback_meal_bowl');
 
-  // 4. source_ref cơm trắng chín (VN-C01C) nhưng tên là Gạo tẻ -> KHÔNG trả cơm trắng chín
+  // 4. Cooked rice ref + raw grain name -> fallback
   const cookedRiceRefRawName = resolveFoodIllustration({
     name: 'Gạo tẻ',
     sourceRef: 'VN-C01C',
@@ -239,7 +319,7 @@ test('source_ref conflict guard: state or food-name contradiction falls back saf
   assert.notEqual(cookedRiceRefRawName.assetId, 'ing_white_rice');
   assert.equal(cookedRiceRefRawName.assetId, 'fallback_meal_bowl');
 
-  // 5. source_ref trứng nguyên/luộc (VN-E01) nhưng tên là Trứng gà ốp la -> KHÔNG trả trứng luộc
+  // 5. Egg ref + fried egg name -> fallback
   const eggRefFriedName = resolveFoodIllustration({
     name: 'Trứng gà ốp la',
     sourceRef: 'VN-E01',
@@ -248,61 +328,66 @@ test('source_ref conflict guard: state or food-name contradiction falls back saf
   assert.notEqual(eggRefFriedName.assetId, 'ing_eggs');
   assert.equal(eggRefFriedName.assetId, 'fallback_meal_bowl');
 
-  // 6. source_ref và tên thực phẩm hoàn toàn mâu thuẫn (sourceRef ức gà nhưng tên Chuối tiêu / Cơm trắng)
-  const mismatchedChickenRef = resolveFoodIllustration({
-    name: 'Chuối tiêu',
-    sourceRef: 'FDC-171077',
-    state: 'raw',
-  });
-  assert.notEqual(mismatchedChickenRef.assetId, 'ing_chicken_breast');
-  assert.equal(mismatchedChickenRef.assetId, 'fallback_meal_bowl');
+  // 6. Completely mismatched source_ref vs food name
+  assert.equal(
+    resolveFoodIllustration({ name: 'Chuối tiêu', sourceRef: 'FDC-171077', state: 'raw' }).assetId,
+    'fallback_meal_bowl',
+  );
+  assert.equal(
+    resolveFoodIllustration({ name: 'Thịt bò xào', sourceRef: 'VN-FR01', state: 'cooked' }).assetId,
+    'fallback_meal_bowl',
+  );
 
-  const mismatchedBananaRef = resolveFoodIllustration({
-    name: 'Thịt bò xào',
-    sourceRef: 'VN-FR01',
-    state: 'cooked',
-  });
-  assert.notEqual(mismatchedBananaRef.assetId, 'ing_banana');
-  assert.equal(mismatchedBananaRef.assetId, 'fallback_meal_bowl');
+  // 7. New Phase 2D.2 raw/cooked source_ref contradictions
+  assert.equal(
+    resolveFoodIllustration({ name: 'Tôm luộc', sourceRef: 'FDC-175180', state: 'raw' }).assetId,
+    'fallback_meal_bowl',
+  );
+  assert.equal(
+    resolveFoodIllustration({ name: 'Cá basa phi lê', sourceRef: 'VN-F01', state: 'cooked' }).assetId,
+    'fallback_meal_bowl',
+  );
+  assert.equal(
+    resolveFoodIllustration({ name: 'Đậu phụ trắng', sourceRef: 'VN-D01', state: 'cooked' }).assetId,
+    'fallback_meal_bowl',
+  );
+  assert.equal(
+    resolveFoodIllustration({ name: 'Rau muống sống', sourceRef: 'VN-V01', state: 'cooked' }).assetId,
+    'fallback_meal_bowl',
+  );
 });
 
-test('Composite Dish Guard: complex dish names never misidentify a single ingredient as the whole dish', () => {
-  // Salad ức gà -> KHÔNG trả ảnh ức gà sống
-  const saladChicken = resolveFoodIllustration({ name: 'Salad ức gà' });
-  assert.notEqual(saladChicken.assetId, 'ing_chicken_breast');
-  assert.equal(saladChicken.assetId, 'fallback_meal_bowl');
+test('Composite Dish Guard & diacritic-aware homograph disambiguation', () => {
+  // Cánh gà vs Canh gà (diacritics + unaccented ambiguity)
+  assert.equal(resolveFoodIllustration({ name: 'Cánh gà có xương', state: 'raw' }).assetId, 'ing_chicken_drumstick');
+  assert.equal(resolveFoodIllustration({ name: 'canh ga co xuong', state: 'raw' }).assetId, 'ing_chicken_drumstick');
+  assert.equal(resolveFoodIllustration({ name: 'Cánh gà nướng', state: 'cooked' }).assetId, 'ing_chicken_breast_cooked');
+  assert.equal(resolveFoodIllustration({ name: 'canh ga nuong', state: 'cooked' }).assetId, 'ing_chicken_breast_cooked');
+  assert.equal(resolveFoodIllustration({ name: 'Canh gà' }).assetId, 'fallback_meal_bowl');
+  assert.equal(resolveFoodIllustration({ name: 'Canh gà hầm hạt sen' }).assetId, 'fallback_meal_bowl');
+  // Unaccented bare "canh ga" without wing cue -> ambiguous -> safe fallback!
+  assert.equal(resolveFoodIllustration({ name: 'canh ga' }).assetId, 'fallback_meal_bowl');
 
-  // Bánh chuối nướng & Sinh tố chuối -> KHÔNG trả ảnh quả chuối
-  const bananaCake = resolveFoodIllustration({ name: 'Bánh chuối nướng' });
-  assert.notEqual(bananaCake.assetId, 'ing_banana');
-  assert.equal(bananaCake.assetId, 'fallback_meal_bowl');
+  // Áp chảo vs Cháo
+  assert.equal(resolveFoodIllustration({ name: 'Cá hồi áp chảo', state: 'cooked' }).assetId, 'fallback_protein_group');
+  assert.equal(resolveFoodIllustration({ name: 'ca hoi ap chao', state: 'cooked' }).assetId, 'fallback_protein_group');
+  assert.equal(resolveFoodIllustration({ name: 'Cháo cá' }).assetId, 'fallback_meal_bowl');
+  assert.equal(resolveFoodIllustration({ name: 'chao ca' }).assetId, 'fallback_meal_bowl');
 
-  const bananaSmoothie = resolveFoodIllustration({ name: 'Sinh tố chuối' });
-  assert.notEqual(bananaSmoothie.assetId, 'ing_banana');
-  assert.equal(bananaSmoothie.assetId, 'fallback_meal_bowl');
+  // Existing composite dish guards preserved 100%
+  assert.equal(resolveFoodIllustration({ name: 'Salad ức gà' }).assetId, 'fallback_meal_bowl');
+  assert.equal(resolveFoodIllustration({ name: 'Bánh chuối nướng' }).assetId, 'fallback_meal_bowl');
+  assert.equal(resolveFoodIllustration({ name: 'Sinh tố chuối' }).assetId, 'fallback_meal_bowl');
+  assert.equal(resolveFoodIllustration({ name: 'Canh trứng gà cà chua' }).assetId, 'fallback_meal_bowl');
+  assert.equal(resolveFoodIllustration({ name: 'Cơm trắng rang tỏi' }).assetId, 'fallback_meal_bowl');
+  assert.equal(resolveFoodIllustration({ name: 'Rau câu dừa' }).assetId, 'fallback_meal_bowl');
 
-  // Canh trứng gà cà chua -> KHÔNG trả ảnh trứng hay rổ rau
-  const eggSoup = resolveFoodIllustration({ name: 'Canh trứng gà cà chua' });
-  assert.notEqual(eggSoup.assetId, 'ing_eggs');
-  assert.notEqual(eggSoup.assetId, 'fallback_veg_basket');
-  assert.equal(eggSoup.assetId, 'fallback_meal_bowl');
-
-  // Cơm trắng rang tỏi -> KHÔNG trả bát cơm trắng luộc
-  const garlicFriedRice = resolveFoodIllustration({ name: 'Cơm trắng rang tỏi' });
-  assert.notEqual(garlicFriedRice.assetId, 'ing_white_rice');
-  assert.equal(garlicFriedRice.assetId, 'fallback_meal_bowl');
-
-  // Rau câu dừa -> KHÔNG trả rổ rau xanh
-  const coconutJelly = resolveFoodIllustration({ name: 'Rau câu dừa' });
-  assert.notEqual(coconutJelly.assetId, 'fallback_veg_basket');
-  assert.equal(coconutJelly.assetId, 'fallback_meal_bowl');
-
-  // Gạo sống vs Cơm chín (theo tên)
-  assert.equal(resolveFoodIllustration({ name: 'Gạo tẻ sống', state: 'raw' }).assetId, 'fallback_meal_bowl');
+  // Gạo sống vs Cơm chín (by name)
+  assert.equal(resolveFoodIllustration({ name: 'Gạo tẻ sống', state: 'raw' }).assetId, 'ing_rice_grain');
   assert.equal(resolveFoodIllustration({ name: 'Cơm trắng', state: 'cooked' }).assetId, 'ing_white_rice');
-  assert.equal(resolveFoodIllustration({ name: 'Cơm trắng', state: 'raw' }).assetId, 'fallback_meal_bowl');
+  assert.equal(resolveFoodIllustration({ name: 'Cơm trắng', state: 'raw' }).assetId, 'ing_rice_grain');
 
-  // Món đã có hình chính xác KHÔNG bị Composite Dish Guard chặn nhầm
+  // Complete dishes & pots NOT blocked by Composite Dish Guard
   assert.equal(resolveFoodIllustration({ name: 'Phở bò' }).assetId, 'dish_pho_bo');
   assert.equal(resolveFoodIllustration({ name: 'Bún bò Huế' }).assetId, 'dish_bun_bo_hue');
   assert.equal(resolveFoodIllustration({ name: 'Cơm tấm sườn bì chả' }).assetId, 'dish_com_tam');
@@ -311,7 +396,6 @@ test('Composite Dish Guard: complex dish names never misidentify a single ingred
   assert.equal(resolveFoodIllustration({ name: 'Trà đá' }).assetId, 'dish_tra_da');
   assert.equal(resolveFoodIllustration({ name: 'Thịt kho trứng' }).assetId, 'pot_thit_kho_trung');
 
-  // Các biến thể hợp lý của Nồi thịt kho trứng (cả resolvePotIllustration và resolveFoodIllustration)
   for (const variant of [
     'Thịt kho trứng',
     'Thịt kho trứng vịt',
@@ -322,7 +406,7 @@ test('Composite Dish Guard: complex dish names never misidentify a single ingred
     assert.equal(resolveFoodIllustration({ name: variant }).assetId, 'pot_thit_kho_trung');
   }
 
-  // Không nhận diện nhầm món kho không có trứng hoặc món khác thành pot_thit_kho_trung
   assert.notEqual(resolvePotIllustration('Thịt kho tiêu').assetId, 'pot_thit_kho_trung');
+  assert.equal(resolvePotIllustration('Thịt kho tiêu').assetId, 'fallback_pot_clay');
   assert.notEqual(resolveFoodIllustration({ name: 'Thịt ba chỉ kho tiêu' }).assetId, 'pot_thit_kho_trung');
 });

@@ -5,7 +5,8 @@
 > **Phong cách mỹ thuật đã khóa (Style Lock):** **Warm Editorial Watercolor — Vietnamese Organic × Premium Lifestyle**  
 > **Chuẩn tham chiếu gốc:** 8 hình mẫu đã được Chủ dự án tạo và phê duyệt tại `docs/design/v2/samples/` (bảo toàn nguyên vẹn 100%).  
 > **Trạng thái Phase 2B:** **CLOSED — Owner Accepted**.  
-> **Trạng thái Phase 2C:** **CLOSED — Owner Accepted** *(đã nghiệm thu đủ 50/50 ảnh nguồn P1 tại `docs/design/v2/raw_p1/`; tổng nguồn xác nhận thực tế 58/58 file gồm 8 P0 + 50 P1; 40 ảnh Batch 2–4B đang chờ duyệt Implementation Plan Phase 2D.2 để tích hợp vào runtime).*
+> **Trạng thái Phase 2C:** **CLOSED — Owner Accepted** *(đã nghiệm thu đủ 50/50 ảnh nguồn P1 tại `docs/design/v2/raw_p1/`; tổng nguồn xác nhận thực tế 58/58 file gồm 8 P0 + 50 P1).*  
+> **Trạng thái Phase 2D.2:** **CLOSED — Owner Accepted (02/12/2026)** *(toàn bộ 58/58 ảnh nguồn đã tích hợp thành 82 PNG runtime ~4,25 MB và được Chủ dự án nghiệm thu trên Samsung Galaxy S23 FE — xem [PHASE_2D2_WALKTHROUGH.md](PHASE_2D2_WALKTHROUGH.md)).*
 
 ---
 
@@ -202,20 +203,22 @@ MANDATORY TECHNICAL RULES FOR EVERY IMAGE (unless explicitly overridden):
 > - **Phase 2B (8 ảnh mẫu P0):** **CLOSED — Owner Accepted** (đủ 8/8 file tại `docs/design/v2/samples/`, đã tích hợp runtime ở Phase 2D.1).
 > - **Phase 2C (50 ảnh màu nước P1):** **CLOSED — Owner Accepted**. Kiểm kê thực tế xác nhận đủ **50/50** ảnh nguồn tại `docs/design/v2/raw_p1/` (`Batch 1: 10`, `Batch 2: 10`, `Batch 3: 11`, `Batch 4A: 9`, `Batch 4B: 10`; **0** file thiếu/thừa/trùng nội dung; bao gồm các bản lựa chọn lại của Batch 3 và các ảnh tách từ bảng tổng hợp của Batch 3 & 4B đã được Chủ dự án nghiệm thu).
 > - **Phân tách trạng thái Nguồn vs. Runtime:**
->   - **Ảnh nguồn đã nghiệm thu:** **58 / 58 file** (`8` P0 `samples/` + `50` P1 `raw_p1/`).
->   - **Tài nguyên runtime đã tích hợp (`apps/mobile/assets/illustrations/`):** hiện có **42 PNG** từ **Phase 2D.1** (`8` P0 + `10` Batch 1 + `24` vector nội bộ; `1.736,5 KB`, PNG 32-bit Lossless theo **D08**, riêng `voice-village-footer.png` `800×280px` theo **D09**).
->   - **Phase 2D.2 (Tích hợp 40 ảnh Batch 2–4B):** **Đang lập Implementation Plan (CHƯA triển khai vào runtime)**.
->   - **24 tài nguyên P2 / M6:** Vẫn giữ trạng thái **Hoãn** theo phạm vi đã thống nhất (`0` file đưa vào runtime).
-> - **Hồ sơ tích hợp Phase 2D.1:** [PHASE_2D1_WALKTHROUGH.md](PHASE_2D1_WALKTHROUGH.md).
+>   - **Ảnh nguồn đã nghiệm thu:** **58 / 58 file** (`8` P0 `samples/` + `50` P1 `raw_p1/`), SHA-256 nguyên vẹn 100%.
+>   - **Tài nguyên runtime hiện tại (`apps/mobile/assets/illustrations/`):** **82 / 82 PNG** (`4.353,9 KB` / `4,25 MB`, 100% PNG 32-bit Lossless theo **D08 & D10**): gồm **42 PNG** baseline lịch sử Phase 2D.1 (giữ nguyên 100% SHA-256) + **40 PNG** Batch 2–4B tích hợp ở Phase 2D.2.
+>   - **Phase 2D.2 (Tích hợp 40 ảnh Batch 2–4B):** **CLOSED — Owner Accepted (02/12/2026)** (xem [PHASE_2D2_WALKTHROUGH.md](PHASE_2D2_WALKTHROUGH.md)).
+>   - **24 tài nguyên P2 / M6:** Vẫn giữ trạng thái **Hoãn** theo phạm vi đã thống nhất (`0` file đưa vào runtime; tổng phạm vi dự kiến P0/P1/P2 là `106` file).
+> - **Hồ sơ tích hợp:** [PHASE_2D1_WALKTHROUGH.md](PHASE_2D1_WALKTHROUGH.md) · [PHASE_2D2_WALKTHROUGH.md](PHASE_2D2_WALKTHROUGH.md).
 
 ---
 
-## 5. Điểm Dừng Kiểm Soát Cuối Phase 2B (Gate Check)
+## 5. Điểm Dừng Kiểm Soát Cuối Phase 2B (Ghi Nhận Lịch Sử Gate Check 2B)
+
+*(Lưu ý: Mục 5 bên dưới là **ảnh chụp lịch sử tại thời điểm đóng Phase 2B** trước khi thực hiện Phase 2C và Phase 2D. Trạng thái hiện hành mới nhất được ghi nhận ở đầu tài liệu, mục 4 phía trên và [PHASE_2D2_WALKTHROUGH.md](PHASE_2D2_WALKTHROUGH.md).)*
 
 - [x] Khóa phong cách **Warm Editorial Watercolor — Vietnamese Organic × Premium Lifestyle** theo 8 hình mẫu tại `docs/design/v2/samples/`.
 - [x] Bảo toàn nguyên vẹn 100% file gốc trong `docs/design/v2/samples/`; xuất bản thử nghiệm tách biệt tại `docs/design/v2/samples_processed/` (`10,94 MB` → `603,8 KB`, giảm `94,6%` lossless, 0% kéo giãn).
-- [x] Kiểm đếm tự động [ASSET_MANIFEST.md](ASSET_MANIFEST.md) khớp 100% (`40 Exact / 40 Representative`, `105` file PNG tổng = `8` P0 đã có + `50` P1 ChatGPT + `23` P1 Vector + `24` P2 hoãn).
+- [x] Kiểm đếm tự động [ASSET_MANIFEST.md](ASSET_MANIFEST.md) tại thời điểm 2B (ban đầu `105` file với `23` vector; sau khi Phase 2D.1 giữ thêm biến thể Wordmark A thì tổng dự kiến P0/P1/P2 là `106` file = `82` P0/P1 runtime + `24` P2 hoãn).
 - [x] Lưu trữ nguyên văn bản quyền & giấy phép MIT gốc của `vnlogos` tại [VNLOGOS_MIT_LICENSE.md](VNLOGOS_MIT_LICENSE.md); cấm tuyệt đối `vnlogos Pro`.
 - [x] Xuất và kiểm chứng 2 bảng preview thực tế (`32–58dp`, `Phở bò` LẠNG vs `vnlogos`, 6 ngữ cảnh UI).
 - [x] Lập xong kế hoạch sản xuất **50 tài nguyên P1** theo 5 Batch ưu tiên cho Phase 2C.
-- [x] **Chưa chạy Phase 2C hàng loạt, chưa tích hợp vào code app (Phase 2D), chưa sửa các màn hình Phase 3–9.**
+- [x] *(Ghi nhận lịch sử tại cuối Phase 2B)* Tại thời điểm đóng Phase 2B: chưa chạy Phase 2C hàng loạt, chưa tích hợp vào code app (Phase 2D), chưa sửa các màn hình Phase 3–9.

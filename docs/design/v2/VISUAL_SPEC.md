@@ -292,7 +292,7 @@
 2. **Định dạng & Quy chuẩn kỹ thuật:**
    - PNG nền trong suốt (alpha channel sạch, không viền răng cưa trắng khi đặt trên nền Warm Ivory `#F7F5EE`).
    - Kích thước chuẩn: `256×256px` cho món/nguyên liệu, `64×64px` đơn sắc `#FFFFFF` cho UI icons (`tintColor`), tối đa `800px` rộng cho ảnh phong cảnh.
-   - Mục tiêu tổng dung lượng `< 2MB` toàn bộ thư mục `assets/illustrations/` (ưu tiên giữ độ nét & màu sắc tự nhiên, không nén vỡ hình).
+   - **Ngân sách dung lượng đã phê duyệt (D08 & D10 — 100% PNG 32-bit RGBA Lossless):** Tổng thực tế cho **82 PNG runtime** P0+P1 (`58` màu nước + `24` vector nội bộ) là **`4.353,9 KB` (`~4,25 MB`)**, nằm trong khung ngân sách **D08 (`~3,9 – 4,3 MB`)** đã được Chủ dự án chấp thuận thay cho ước lượng `< 2MB` ban đầu của Phase 0 nhằm bảo toàn tuyệt đối chất lượng loang màu nước và viền bóng alpha (0% quantization).
 3. **Bản quyền & Ghi nguồn:**
    - Mọi tài nguyên đưa vào repo phải có mục ghi nguồn rõ ràng trong `apps/mobile/assets/illustrations/ATTRIBUTION.md`: tách riêng tác phẩm MIT (`vnlogos` dishes & lines), tài nguyên tự tạo/chủ dự án cung cấp, và logo thương hiệu siêu thị (Trademark — chỉ dùng nhận diện).
    - Không sử dụng ảnh Pro có phí hoặc có watermark.
