@@ -1,10 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   Animated,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -24,7 +22,6 @@ import type { PotWithIngredients } from '../lib/api';
 import {
   buildCustomFoodFromDecomposedGroup,
   buildEditableItemsFromParse,
-  formatPotFractionLabel,
   selectItemCandidate,
   toCommitMealItems,
   toCommitPotIngredients,
@@ -33,8 +30,37 @@ import {
   updatePotItemFraction,
   type EditableMealItem,
 } from '../lib/confirmation';
-import { COLORS, formatViNumber, RADII, TABULAR_NUMS } from '../theme/tokens';
+import {
+  buildConfirmationDisplayBlocks,
+  buildConfirmationHeaderCopy,
+  buildConfirmationItemCountLabel,
+  buildInitialExpandedRows,
+  buildNextExpandedRowsForToggleAll,
+  computeExpandAllButtonState,
+  evaluateConfirmationSubmitAction,
+  resolveConfirmationSessionUpdate,
+} from '../lib/confirmationPresentation';
 import { useKeyboardHeight } from '../lib/useKeyboardHeight';
+import {
+  BORDER_WIDTH,
+  COLORS,
+  formatViNumber,
+  RADII,
+  SPACE,
+  TABULAR_NUMS,
+  TOUCH_TARGET,
+} from '../theme/tokens';
+import { FONT_SCALE_CAPS } from '../theme/typography';
+import { ConfirmationItemRow } from './ConfirmationItemRow';
+import { ConfirmationNutritionSummary } from './ConfirmationNutritionSummary';
+import { AppIcon, CategoryIllustration, EditorialIllustration } from './illustrations';
+import {
+  BottomSheetModal,
+  EmptyStateCard,
+  PrimaryButton,
+  StatusBanner,
+  SurfaceCard,
+} from './ui';
 
 export interface SavePotSubmitPayload {
   name: string;
@@ -43,13 +69,19 @@ export interface SavePotSubmitPayload {
   ingredients: CommitPotIngredientInput[];
 }
 
-interface ConfirmationCardProps {
+export interface ConfirmationCardProps {
   visible: boolean;
   loading?: boolean;
   inputKind?: 'text' | 'audio';
   parseResult: ParseResponse | null;
   activePots?: ReadonlyArray<PotWithIngredients>;
   saving: boolean;
+  /** Lỗi lưu RPC riêng của phiên Confirmation hiện tại (D17) */
+  saveError?: string | null;
+  /** Xóa lỗi lưu cũ khi người dùng chỉnh sửa hoặc bắt đầu thử lại */
+  onClearSaveError?: () => void;
+  /** Thông báo đã hoàn tất animation đóng và gỡ native Modal để đồng bộ handoff */
+  onDismissed?: () => void;
   onCancel: () => void;
   onSave: (payload: {
     items: CommitMealItemInput[];
@@ -60,16 +92,13 @@ interface ConfirmationCardProps {
   onSaveCustomFood?: (food: CommitCustomFoodInput) => Promise<void>;
 }
 
-type DisplayBlock =
-  | { kind: 'single'; row: EditableMealItem }
-  | { kind: 'decomposed_group'; dishName: string; rows: EditableMealItem[] };
-
-const POT_QUICK_FRACTIONS: ReadonlyArray<{ label: string; value: number }> = [
-  { label: '1/2', value: 0.5 },
-  { label: '1/3', value: 1 / 3 },
-  { label: '1/4', value: 0.25 },
-];
-
+/**
+ * AI Confirmation Sheet chuẩn V2 (Reference 01 — màn hình thứ 3, Phase 5):
+ * - Dùng chung BottomSheetModal V2 (Warm Ivory, maxHeight 88%, native driver motion, botanical_sprig).
+ * - Bảo toàn 100% nghiệp vụ trong confirmation.ts (meal, eat_from_pot, cook, decomposed, ai_estimate,
+ *   low_confidence, oil_suggestion, candidates, validation, busy lock & retry).
+ * - Giữ snapshot nội dung trong 190ms đóng để tránh flash empty state; reset sạch khi onDismissed.
+ */
 export function ConfirmationCard({
   visible,
   loading = false,
@@ -77,11 +106,16 @@ export function ConfirmationCard({
   parseResult,
   activePots = [],
   saving,
+  saveError = null,
+  onClearSaveError,
+  onDismissed,
   onCancel,
   onSave,
   onSavePot,
   onSaveCustomFood,
 }: ConfirmationCardProps) {
+  const [displayParse, setDisplayParse] = useState<ParseResponse | null>(parseResult);
+  const [displaySkeleton, setDisplaySkeleton] = useState<boolean>(loading && !parseResult);
   const [items, setItems] = useState<EditableMealItem[]>([]);
   const [wasEdited, setWasEdited] = useState(false);
   const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>({});
@@ -95,11 +129,23 @@ export function ConfirmationCard({
   const [savingCustomDish, setSavingCustomDish] = useState<string | null>(null);
   const [savedCustomDishes, setSavedCustomDishes] = useState<Record<string, boolean>>({});
 
-  const keyboardHeight = useKeyboardHeight();
-  const pulseAnim = useRef(new Animated.Value(0.45)).current;
+  // Reduce Motion cho skeleton pulse
+  const [reduceMotion, setReduceMotion] = useState(false);
 
-  const isSkeleton = loading && !parseResult;
-  const isCookMode = parseResult?.intent === 'cook';
+  const keyboardHeight = useKeyboardHeight();
+  const keyboardOpen = keyboardHeight > 0;
+  const pulseAnim = useRef(new Animated.Value(0.5)).current;
+
+  // Guard đồng bộ chống double-submit trước khi React kịp cập nhật prop `saving`
+  const submitGuardRef = useRef(false);
+  const prevSavingRef = useRef(saving);
+  const lastAppliedParseRef = useRef<ParseResponse | null>(null);
+
+  // Hỗ trợ cuộn nhẹ tới TextInput đang focus khi bàn phím Android mở (cộng offset khối + offset dòng trong ScrollView)
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
+  const blockOffsetsRef = useRef<Record<string, number>>({});
+  const rowOffsetsRef = useRef<Record<string, { blockKey: string; y: number }>>({});
+  const focusScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const activePotsById = useMemo(() => {
     const map = new Map<string, PotWithIngredients>();
@@ -109,52 +155,87 @@ export function ConfirmationCard({
     return map;
   }, [activePots]);
 
-  useEffect(() => {
-    if (!isSkeleton) return;
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulseAnim, {
-          toValue: 1,
-          duration: 650,
-          useNativeDriver: true,
-        }),
-        Animated.timing(pulseAnim, {
-          toValue: 0.45,
-          duration: 650,
-          useNativeDriver: true,
-        }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [isSkeleton, pulseAnim]);
+  const activePotsByIdRef = useRef(activePotsById);
+  activePotsByIdRef.current = activePotsById;
 
   useEffect(() => {
-    if (parseResult) {
-      const built = buildEditableItemsFromParse(parseResult.items, activePotsById);
+    let mounted = true;
+    void AccessibilityInfo.isReduceMotionEnabled()
+      .then((enabled) => {
+        if (mounted) setReduceMotion(Boolean(enabled));
+      })
+      .catch(() => undefined);
+
+    const sub = AccessibilityInfo.addEventListener?.('reduceMotionChanged', (enabled) => {
+      setReduceMotion(Boolean(enabled));
+    });
+
+    return () => {
+      mounted = false;
+      sub?.remove?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (focusScrollTimerRef.current) {
+        clearTimeout(focusScrollTimerRef.current);
+        focusScrollTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  // Giải phóng guard đồng bộ khi `saving` kết thúc (true -> false) hoặc có lỗi trả về
+  useEffect(() => {
+    if (prevSavingRef.current && !saving) {
+      submitGuardRef.current = false;
+    }
+    prevSavingRef.current = saving;
+  }, [saving]);
+
+  useEffect(() => {
+    if (saveError && !saving) {
+      submitGuardRef.current = false;
+    }
+  }, [saveError, saving]);
+
+  // Đồng bộ phiên mới khi visible=true; giữ nguyên snapshot khi visible=false để không flash rỗng lúc đang đóng 190ms
+  useEffect(() => {
+    const decision = resolveConfirmationSessionUpdate({
+      visible,
+      loading,
+      parseResult,
+      lastAppliedParse: lastAppliedParseRef.current,
+    });
+
+    if (decision === 'apply_parse' && parseResult) {
+      lastAppliedParseRef.current = parseResult;
+      const built = buildEditableItemsFromParse(
+        parseResult.items,
+        activePotsByIdRef.current,
+      );
+      setDisplayParse(parseResult);
+      setDisplaySkeleton(false);
       setItems(built);
       setWasEdited(false);
       setValidationErr(null);
       setSavedCustomDishes({});
       setSavingCustomDish(null);
-
       setPotName(parseResult.pot_name ?? '');
       setPlannedServingsText(
         parseResult.planned_servings ? String(parseResult.planned_servings) : '',
       );
+      setExpandedRows(buildInitialExpandedRows(built));
+      submitGuardRef.current = false;
+      blockOffsetsRef.current = {};
+      rowOffsetsRef.current = {};
+      return;
+    }
 
-      // Chỉ mở sẵn ngăn chỉnh cho món khớp mờ hoặc AI ước tính (progressive disclosure)
-      const autoExpand: Record<string, boolean> = {};
-      for (const row of built) {
-        if (
-          row.flags.includes('low_confidence') ||
-          row.flags.includes('ai_estimate')
-        ) {
-          autoExpand[row.localId] = true;
-        }
-      }
-      setExpandedRows(autoExpand);
-    } else {
+    if (decision === 'enter_skeleton') {
+      lastAppliedParseRef.current = null;
+      setDisplayParse(null);
+      setDisplaySkeleton(true);
       setItems([]);
       setWasEdited(false);
       setExpandedRows({});
@@ -163,8 +244,59 @@ export function ConfirmationCard({
       setPlannedServingsText('');
       setSavedCustomDishes({});
       setSavingCustomDish(null);
+      submitGuardRef.current = false;
+      blockOffsetsRef.current = {};
+      rowOffsetsRef.current = {};
     }
-  }, [parseResult, activePotsById]);
+  }, [visible, loading, parseResult]);
+
+  // Pulse cho trạng thái skeleton (tôn trọng Reduce Motion, native driver + isInteraction: false)
+  useEffect(() => {
+    if (!displaySkeleton || reduceMotion) {
+      pulseAnim.stopAnimation();
+      pulseAnim.setValue(0.72);
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulseAnim, {
+          toValue: 1,
+          duration: 650,
+          useNativeDriver: true,
+          isInteraction: false,
+        }),
+        Animated.timing(pulseAnim, {
+          toValue: 0.48,
+          duration: 650,
+          useNativeDriver: true,
+          isInteraction: false,
+        }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [displaySkeleton, reduceMotion, pulseAnim]);
+
+  const handleSheetDismissed = useCallback(() => {
+    lastAppliedParseRef.current = null;
+    submitGuardRef.current = false;
+    blockOffsetsRef.current = {};
+    rowOffsetsRef.current = {};
+    setDisplayParse(null);
+    setDisplaySkeleton(false);
+    setItems([]);
+    setWasEdited(false);
+    setExpandedRows({});
+    setValidationErr(null);
+    setPotName('');
+    setPlannedServingsText('');
+    setSavingCustomDish(null);
+    setSavedCustomDishes({});
+    onDismissed?.();
+  }, [onDismissed]);
+
+  const isSkeleton = displaySkeleton && !displayParse;
+  const isCookMode = displayParse?.intent === 'cook';
 
   const totals = useMemo(
     () => sumNutrition(items.map((it) => it.nutrition)),
@@ -176,126 +308,197 @@ export function ConfirmationCard({
     [items],
   );
 
-  // Gom nhóm các dòng phân rã (decomposed_from) để hiển thị thành bảng nhóm trực quan
-  const displayBlocks = useMemo<DisplayBlock[]>(() => {
-    const blocks: DisplayBlock[] = [];
-    const groupByDish = new Map<string, Extract<DisplayBlock, { kind: 'decomposed_group' }>>();
+  const displayBlocks = useMemo(
+    () => buildConfirmationDisplayBlocks(items),
+    [items],
+  );
 
-    for (const row of items) {
-      const dish = row.flags.includes('decomposed') ? row.decomposedFrom : null;
-      if (dish) {
-        const key = dish.trim().toLowerCase();
-        let group = groupByDish.get(key);
-        if (!group) {
-          group = { kind: 'decomposed_group', dishName: dish, rows: [] };
-          groupByDish.set(key, group);
-          blocks.push(group);
-        }
-        group.rows.push(row);
-      } else {
-        blocks.push({ kind: 'single', row });
+  const itemIds = useMemo(() => items.map((it) => it.localId), [items]);
+
+  const headerCopy = useMemo(
+    () =>
+      buildConfirmationHeaderCopy({
+        isSkeleton,
+        inputKind,
+        intent: displayParse?.intent,
+        hasPotItem,
+      }),
+    [isSkeleton, inputKind, displayParse?.intent, hasPotItem],
+  );
+
+  const expandAllState = useMemo(
+    () =>
+      computeExpandAllButtonState({
+        itemIds,
+        expandedRows,
+        isSkeleton,
+        keyboardOpen,
+      }),
+    [itemIds, expandedRows, isSkeleton, keyboardOpen],
+  );
+
+  const itemCountLabel = useMemo(
+    () =>
+      buildConfirmationItemCountLabel({
+        itemCount: items.length,
+        isCookMode,
+        isSkeleton,
+      }),
+    [items.length, isCookMode, isSkeleton],
+  );
+
+  const clearErrorsOnEdit = useCallback(() => {
+    setValidationErr(null);
+    onClearSaveError?.();
+  }, [onClearSaveError]);
+
+  const scrollToKey = useCallback((key: string) => {
+    if (focusScrollTimerRef.current) {
+      clearTimeout(focusScrollTimerRef.current);
+    }
+    focusScrollTimerRef.current = setTimeout(() => {
+      const rowPos = rowOffsetsRef.current[key];
+      const y = rowPos
+        ? (blockOffsetsRef.current[rowPos.blockKey] ?? 0) + rowPos.y
+        : blockOffsetsRef.current[key];
+      if (typeof y === 'number' && Number.isFinite(y)) {
+        scrollRef.current?.scrollTo({ y: Math.max(0, y - 16), animated: true });
       }
-    }
-    return blocks;
-  }, [items]);
+    }, 120);
+  }, []);
 
-  const toggleExpand = (localId: string) => {
+  const toggleExpand = useCallback((localId: string) => {
     setExpandedRows((prev) => ({ ...prev, [localId]: !prev[localId] }));
-  };
+  }, []);
 
-  const handleGramsChange = (localId: string, text: string) => {
-    setValidationErr(null);
-    setWasEdited(true);
-    setItems((prev) =>
-      prev.map((row) => (row.localId === localId ? updateItemGrams(row, text) : row)),
-    );
-  };
+  const handleToggleExpandAll = useCallback(() => {
+    if (saving) return;
+    setExpandedRows((prev) => buildNextExpandedRowsForToggleAll(itemIds, prev));
+  }, [itemIds, saving]);
 
-  const handleStepGrams = (localId: string, delta: number, minGrams = 10) => {
-    setValidationErr(null);
-    setWasEdited(true);
-    setItems((prev) =>
-      prev.map((row) => {
-        if (row.localId !== localId) return row;
-        const next = Math.max(minGrams, Math.round(row.grams + delta));
-        return updateItemGrams(row, String(next));
-      }),
-    );
-  };
-
-  const handleSetPotFraction = (localId: string, fraction: number) => {
-    setValidationErr(null);
-    setWasEdited(true);
-    setItems((prev) =>
-      prev.map((row) =>
-        row.localId === localId ? updatePotItemFraction(row, fraction) : row,
-      ),
-    );
-  };
-
-  const handleStepPotPercent = (localId: string, deltaPct: number) => {
-    setValidationErr(null);
-    setWasEdited(true);
-    setItems((prev) =>
-      prev.map((row) => {
-        if (row.localId !== localId) return row;
-        const curPct = Math.round((row.portionFraction ?? 0.25) * 100);
-        const nextPct = Math.max(5, Math.min(100, curPct + deltaPct));
-        return updatePotItemFraction(row, nextPct / 100);
-      }),
-    );
-  };
-
-  const handleFlipState = (localId: string) => {
-    setValidationErr(null);
-    setWasEdited(true);
-    setItems((prev) =>
-      prev.map((row) => {
-        if (row.localId !== localId || row.state === 'na' || row.potId) return row;
-        const nextState = row.state === 'raw' ? 'cooked' : 'raw';
-        return toggleItemState(row, nextState);
-      }),
-    );
-  };
-
-  const handlePickCandidate = (localId: string, cand: FoodCandidate) => {
-    setValidationErr(null);
-    setWasEdited(true);
-    setItems((prev) =>
-      prev.map((row) =>
-        row.localId === localId ? selectItemCandidate(row, cand) : row,
-      ),
-    );
-  };
-
-  const handleDeleteRow = (localId: string) => {
-    setValidationErr(null);
-    setWasEdited(true);
-    setItems((prev) => prev.filter((row) => row.localId !== localId));
-  };
-
-  const handleSaveDecomposedAsCustomFood = async (
-    dishName: string,
-    groupRows: EditableMealItem[],
-  ) => {
-    if (!onSaveCustomFood || savingCustomDish) return;
-    setValidationErr(null);
-    setSavingCustomDish(dishName);
-    try {
-      const foodPayload = buildCustomFoodFromDecomposedGroup(dishName, groupRows);
-      await onSaveCustomFood(foodPayload);
-      setSavedCustomDishes((prev) => ({ ...prev, [dishName]: true }));
-    } catch (err) {
-      setValidationErr(
-        err instanceof Error ? err.message : 'Không lưu được món riêng.',
+  const handleGramsChange = useCallback(
+    (localId: string, text: string) => {
+      clearErrorsOnEdit();
+      setWasEdited(true);
+      setItems((prev) =>
+        prev.map((row) => (row.localId === localId ? updateItemGrams(row, text) : row)),
       );
-    } finally {
-      setSavingCustomDish(null);
-    }
-  };
+    },
+    [clearErrorsOnEdit],
+  );
 
-  const handleSavePress = () => {
-    if (items.length === 0) {
+  const handleStepGrams = useCallback(
+    (localId: string, delta: number, minGrams = 10) => {
+      clearErrorsOnEdit();
+      setWasEdited(true);
+      setItems((prev) =>
+        prev.map((row) => {
+          if (row.localId !== localId) return row;
+          const next = Math.max(minGrams, Math.round(row.grams + delta));
+          return updateItemGrams(row, String(next));
+        }),
+      );
+    },
+    [clearErrorsOnEdit],
+  );
+
+  const handleSetPotFraction = useCallback(
+    (localId: string, fraction: number) => {
+      clearErrorsOnEdit();
+      setWasEdited(true);
+      setItems((prev) =>
+        prev.map((row) =>
+          row.localId === localId ? updatePotItemFraction(row, fraction) : row,
+        ),
+      );
+    },
+    [clearErrorsOnEdit],
+  );
+
+  const handleStepPotPercent = useCallback(
+    (localId: string, deltaPct: number) => {
+      clearErrorsOnEdit();
+      setWasEdited(true);
+      setItems((prev) =>
+        prev.map((row) => {
+          if (row.localId !== localId) return row;
+          const curPct = Math.round((row.portionFraction ?? 0.25) * 100);
+          const nextPct = Math.max(5, Math.min(100, curPct + deltaPct));
+          return updatePotItemFraction(row, nextPct / 100);
+        }),
+      );
+    },
+    [clearErrorsOnEdit],
+  );
+
+  const handleFlipState = useCallback(
+    (localId: string) => {
+      clearErrorsOnEdit();
+      setWasEdited(true);
+      setItems((prev) =>
+        prev.map((row) => {
+          if (row.localId !== localId || row.state === 'na' || row.potId) return row;
+          const nextState = row.state === 'raw' ? 'cooked' : 'raw';
+          return toggleItemState(row, nextState);
+        }),
+      );
+    },
+    [clearErrorsOnEdit],
+  );
+
+  const handlePickCandidate = useCallback(
+    (localId: string, cand: FoodCandidate) => {
+      clearErrorsOnEdit();
+      setWasEdited(true);
+      setItems((prev) =>
+        prev.map((row) =>
+          row.localId === localId ? selectItemCandidate(row, cand) : row,
+        ),
+      );
+    },
+    [clearErrorsOnEdit],
+  );
+
+  const handleDeleteRow = useCallback(
+    (localId: string) => {
+      clearErrorsOnEdit();
+      setWasEdited(true);
+      setItems((prev) => prev.filter((row) => row.localId !== localId));
+    },
+    [clearErrorsOnEdit],
+  );
+
+  const handleSaveDecomposedAsCustomFood = useCallback(
+    async (dishName: string, groupRows: EditableMealItem[]) => {
+      if (!onSaveCustomFood || savingCustomDish || saving) return;
+      clearErrorsOnEdit();
+      setSavingCustomDish(dishName);
+      try {
+        const foodPayload = buildCustomFoodFromDecomposedGroup(dishName, groupRows);
+        await onSaveCustomFood(foodPayload);
+        setSavedCustomDishes((prev) => ({ ...prev, [dishName]: true }));
+      } catch (err) {
+        setValidationErr(
+          err instanceof Error ? err.message : 'Không lưu được món riêng.',
+        );
+      } finally {
+        setSavingCustomDish(null);
+      }
+    },
+    [onSaveCustomFood, savingCustomDish, saving, clearErrorsOnEdit],
+  );
+
+  const handleSavePress = useCallback(() => {
+    const gate = evaluateConfirmationSubmitAction({
+      saving,
+      syncLocked: submitGuardRef.current,
+      itemCount: items.length,
+    });
+    if (gate.reason === 'busy') return;
+
+    clearErrorsOnEdit();
+
+    if (gate.reason === 'empty') {
       setValidationErr(
         isCookMode ? 'Cần ít nhất 1 nguyên liệu để tạo Nồi.' : 'Cần ít nhất 1 món để lưu.',
       );
@@ -306,6 +509,7 @@ export function ConfirmationCard({
       const cleanName = potName.trim();
       if (!cleanName) {
         setValidationErr('Nhập tên Nồi trước khi lưu.');
+        scrollToKey('cook-meta');
         return;
       }
       const invalidRow = items.find(
@@ -320,14 +524,17 @@ export function ConfirmationCard({
         const parsedServings = Number(plannedServingsText.replace(',', '.'));
         if (!Number.isFinite(parsedServings) || parsedServings <= 0) {
           setValidationErr('Số suất dự kiến phải lớn hơn 0.');
+          scrollToKey('cook-meta');
           return;
         }
         plannedServings = parsedServings;
       }
 
-      onSavePot?.({
+      if (!onSavePot) return;
+      submitGuardRef.current = true;
+      onSavePot({
         name: cleanName,
-        cookingMethod: parseResult?.cooking_method ?? null,
+        cookingMethod: displayParse?.cooking_method ?? null,
         plannedServings,
         ingredients: toCommitPotIngredients(items),
       });
@@ -352,1049 +559,621 @@ export function ConfirmationCard({
       return;
     }
 
+    submitGuardRef.current = true;
     onSave({
       items: toCommitMealItems(items),
-      transcript: parseResult?.transcript ?? null,
+      transcript: displayParse?.transcript ?? null,
       wasEdited,
     });
-  };
+  }, [
+    saving,
+    clearErrorsOnEdit,
+    items,
+    isCookMode,
+    potName,
+    plannedServingsText,
+    onSavePot,
+    displayParse,
+    onSave,
+    wasEdited,
+    scrollToKey,
+  ]);
 
-  const renderItemRow = (row: EditableMealItem, insideGroup = false) => {
-    const isPotRow = row.potId !== null;
-    const isOilRow = row.isOilSuggestion;
-    const isAiEstimate =
-      !isPotRow &&
-      (row.source === 'ai_estimate' || row.flags.includes('ai_estimate'));
-    const isLowConf = row.flags.includes('low_confidence');
-    const expanded = Boolean(expandedRows[row.localId]);
+  const headerLeft = useMemo(
+    () => (
+      <AppIcon
+        name="sparkles"
+        size={20}
+        color={isSkeleton ? COLORS.inkMuted : COLORS.limeDeep}
+      />
+    ),
+    [isSkeleton],
+  );
 
-    const stepDelta = isOilRow ? 5 : 50;
-    const minStep = isOilRow ? 1 : 10;
+  const topRightDecoration = useMemo(
+    () => (
+      <EditorialIllustration
+        id="botanical_sprig"
+        width={68}
+        height={68}
+        style={styles.botanicalSprig}
+      />
+    ),
+    [],
+  );
 
-    let portionSummary = `${Math.round(row.grams)}g`;
-    if (isPotRow) {
-      if (row.grams > 0 && row.potTotalCookedGrams) {
-        portionSummary = `${Math.round(row.grams)}g / ${Math.round(row.potTotalCookedGrams)}g (${Math.round((row.portionFraction ?? 0) * 100)}%)`;
-      } else if (row.portionFraction) {
-        portionSummary = formatPotFractionLabel(row.portionFraction);
-      }
-    }
+  const question = displayParse?.questions?.[0];
+  const activeError = validationErr ?? saveError ?? null;
+  const primaryDisabled = saving || items.length === 0;
+
+  const footerNode = useMemo(() => {
+    if (isSkeleton) return null;
 
     return (
-      <View
-        key={row.localId}
-        style={[
-          insideGroup ? styles.groupItemCard : styles.itemCard,
-          isAiEstimate && styles.itemCardAmber,
-          isOilRow && styles.itemCardOil,
-        ]}
-      >
-        {/* Mặt gọn mặc định */}
-        <Pressable
-          style={styles.itemSummary}
-          onPress={() => toggleExpand(row.localId)}
+      <View style={styles.footerWrap}>
+        {activeError ? (
+          <StatusBanner variant="error" message={activeError} />
+        ) : null}
+
+        {items.length > 0 ? (
+          <ConfirmationNutritionSummary totals={totals} compact={keyboardOpen} />
+        ) : null}
+
+        <PrimaryButton
+          label={headerCopy.primaryCtaLabel}
+          variant="primary"
+          size="lg"
+          pill
+          loading={saving}
+          disabled={items.length === 0}
+          leftAdornment={
+            <AppIcon
+              name="check"
+              size={18}
+              color={primaryDisabled ? COLORS.disabledInk : COLORS.inkOnForest}
+            />
+          }
+          onPress={handleSavePress}
+        />
+
+        {expandAllState.visible ? (
+          <PrimaryButton
+            label={expandAllState.label}
+            variant="secondary"
+            size="md"
+            pill
+            disabled={saving}
+            leftAdornment={
+              <AppIcon
+                name="sliders"
+                size={16}
+                color={saving ? COLORS.disabledInk : COLORS.ink}
+              />
+            }
+            onPress={handleToggleExpandAll}
+          />
+        ) : null}
+      </View>
+    );
+  }, [
+    isSkeleton,
+    activeError,
+    items.length,
+    totals,
+    keyboardOpen,
+    headerCopy.primaryCtaLabel,
+    saving,
+    primaryDisabled,
+    handleSavePress,
+    expandAllState.visible,
+    expandAllState.label,
+    handleToggleExpandAll,
+  ]);
+
+  return (
+    <BottomSheetModal
+      visible={visible}
+      onClose={onCancel}
+      onDismissed={handleSheetDismissed}
+      busy={saving}
+      dismissable={!saving}
+      title={headerCopy.title}
+      subtitle={headerCopy.subtitle}
+      headerLeft={headerLeft}
+      showCloseButton
+      topRightDecoration={topRightDecoration}
+      scrollable={false}
+      maxHeight="88%"
+      contentStyle={styles.sheetBody}
+      footer={footerNode}
+    >
+      {isSkeleton ? (
+        <View style={styles.skeletonWrap}>
+          <Animated.View style={[styles.skeletonTranscript, { opacity: pulseAnim }]} />
+          <SurfaceCard variant="default" padding="md" style={styles.skeletonCardBox}>
+            <View style={styles.skeletonRow}>
+              <Animated.View style={[styles.skeletonCircle, { opacity: pulseAnim }]} />
+              <View style={styles.skeletonLines}>
+                <Animated.View style={[styles.skeletonLineWide, { opacity: pulseAnim }]} />
+                <Animated.View style={[styles.skeletonLineShort, { opacity: pulseAnim }]} />
+              </View>
+            </View>
+            <View style={styles.skeletonDivider} />
+            <View style={styles.skeletonRow}>
+              <Animated.View style={[styles.skeletonCircle, { opacity: pulseAnim }]} />
+              <View style={styles.skeletonLines}>
+                <Animated.View style={[styles.skeletonLineWide, { opacity: pulseAnim }]} />
+                <Animated.View style={[styles.skeletonLineShort, { opacity: pulseAnim }]} />
+              </View>
+            </View>
+          </SurfaceCard>
+          <Animated.View style={[styles.skeletonSummary, { opacity: pulseAnim }]} />
+        </View>
+      ) : (
+        <ScrollView
+          ref={scrollRef}
+          style={styles.listScroll}
+          contentContainerStyle={styles.listContent}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
         >
-          <View style={styles.itemTopRow}>
-            <View style={styles.itemTitleRow}>
-              <Text style={styles.itemName} numberOfLines={1}>
-                {row.display_name}
-              </Text>
-              {isPotRow ? (
-                <View style={styles.potBadge}>
-                  <Text style={styles.potBadgeText}>Từ Nồi</Text>
-                </View>
-              ) : isOilRow ? (
-                <View style={styles.oilBadge}>
-                  <Text style={styles.oilBadgeText}>Dầu gợi ý</Text>
-                </View>
-              ) : row.state !== 'na' ? (
-                <Pressable
-                  style={[
-                    styles.statePill,
-                    row.state === 'raw'
-                      ? styles.statePillRaw
-                      : styles.statePillCooked,
-                  ]}
-                  onPress={(e) => {
-                    e.stopPropagation();
-                    handleFlipState(row.localId);
-                  }}
-                >
+          {/* Nhãn ngữ cảnh thực (Nấu mẻ / Ăn từ Nồi) & bản chép lời thật */}
+          {headerCopy.modeTag || displayParse?.transcript ? (
+            <View style={styles.contextBlock}>
+              {headerCopy.modeTag ? (
+                <View style={styles.modeTag}>
                   <Text
-                    style={[
-                      styles.statePillText,
-                      row.state === 'raw'
-                        ? styles.statePillTextRaw
-                        : styles.statePillTextCooked,
-                    ]}
+                    style={styles.modeTagText}
+                    maxFontSizeMultiplier={FONT_SCALE_CAPS.tight}
                   >
-                    {row.state === 'raw' ? 'Sống ⇄' : 'Chín ⇄'}
+                    {headerCopy.modeTag}
                   </Text>
-                </Pressable>
-              ) : null}
-            </View>
-            <Text style={[styles.itemKcal, TABULAR_NUMS]}>
-              {Math.round(row.nutrition.kcal)}
-            </Text>
-          </View>
-
-          <View style={styles.itemBottomRow}>
-            <Text style={[styles.itemMeta, TABULAR_NUMS]} numberOfLines={1}>
-              {portionSummary} · Đạm {row.nutrition.protein_g}g · TB{' '}
-              {row.nutrition.carb_g}g · Béo {row.nutrition.fat_g}g
-            </Text>
-            <View style={styles.quickActionLinks}>
-              {isOilRow && !expanded ? (
-                <Pressable
-                  hitSlop={8}
-                  onPress={(e) => {
-                    e.stopPropagation();
-                    handleDeleteRow(row.localId);
-                  }}
-                >
-                  <Text style={styles.removeOilLink}>Bỏ</Text>
-                </Pressable>
-              ) : null}
-              <Text style={styles.editLink}>{expanded ? 'Xong' : 'Sửa'}</Text>
-            </View>
-          </View>
-
-          {(isAiEstimate || isLowConf) ? (
-            <View style={styles.flagRow}>
-              {isAiEstimate ? (
-                <View style={styles.aiPill}>
-                  <Text style={styles.aiPillText}>✦ AI ước tính</Text>
                 </View>
               ) : null}
-              {isLowConf && !isAiEstimate ? (
-                <View style={styles.lowConfPill}>
-                  <Text style={styles.lowConfPillText}>
-                    {isPotRow ? 'Chọn lại phần nồi' : 'Chọn lại món'}
+
+              {displayParse?.transcript ? (
+                <View style={styles.transcriptBox}>
+                  <Text
+                    style={styles.transcriptText}
+                    numberOfLines={3}
+                    maxFontSizeMultiplier={FONT_SCALE_CAPS.body}
+                  >
+                    “{displayParse.transcript}”
                   </Text>
                 </View>
               ) : null}
             </View>
           ) : null}
-        </Pressable>
 
-        {/* Ngăn chỉnh mở rộng */}
-        {expanded ? (
-          <View style={styles.drawer}>
-            {isPotRow ? (
-              <View style={styles.potDrawer}>
-                {/* Chọn nhanh tỷ lệ phần Nồi */}
-                <View style={styles.potChipRow}>
-                  {POT_QUICK_FRACTIONS.map((opt) => {
-                    const selected =
-                      row.portionFraction !== null &&
-                      Math.abs(row.portionFraction - opt.value) < 0.01;
-                    return (
-                      <Pressable
-                        key={opt.label}
-                        style={[
-                          styles.candChip,
-                          selected && styles.candChipSelected,
-                        ]}
-                        onPress={() => handleSetPotFraction(row.localId, opt.value)}
-                      >
-                        <Text
-                          style={[
-                            styles.candChipText,
-                            selected && styles.candChipTextSelected,
-                          ]}
-                        >
-                          {opt.label} nồi
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                  <Pressable
-                    style={styles.stepBtnSmall}
-                    onPress={() => handleStepPotPercent(row.localId, -5)}
-                  >
-                    <Text style={styles.stepBtnText}>−5%</Text>
-                  </Pressable>
-                  <Pressable
-                    style={styles.stepBtnSmall}
-                    onPress={() => handleStepPotPercent(row.localId, 5)}
-                  >
-                    <Text style={styles.stepBtnText}>+5%</Text>
-                  </Pressable>
-                </View>
-
-                {/* Nếu Nồi có tổng gram chín -> cho chỉnh trực tiếp theo gram chín */}
-                <View style={styles.drawerRow}>
-                  {row.potTotalCookedGrams && row.potTotalCookedGrams > 0 ? (
-                    <View style={styles.stepper}>
-                      <Pressable
-                        style={styles.stepBtn}
-                        onPress={() => handleStepGrams(row.localId, -50, 10)}
-                      >
-                        <Text style={styles.stepBtnText}>−50</Text>
-                      </Pressable>
-                      <View style={styles.gramInputWrap}>
-                        <TextInput
-                          style={[styles.gramInput, TABULAR_NUMS]}
-                          value={row.gramsText}
-                          onChangeText={(t) => handleGramsChange(row.localId, t)}
-                          keyboardType="decimal-pad"
-                          selectTextOnFocus
-                        />
-                        <Text style={styles.gramUnit}>g</Text>
-                      </View>
-                      <Pressable
-                        style={styles.stepBtn}
-                        onPress={() => handleStepGrams(row.localId, 50, 10)}
-                      >
-                        <Text style={styles.stepBtnText}>+50</Text>
-                      </Pressable>
-                    </View>
-                  ) : (
-                    <Text style={[styles.potPctLabel, TABULAR_NUMS]}>
-                      Đang chọn {Math.round((row.portionFraction ?? 0) * 100)}% nồi
-                    </Text>
-                  )}
-
-                  <Pressable
-                    style={styles.deleteBtn}
-                    onPress={() => handleDeleteRow(row.localId)}
-                  >
-                    <Text style={styles.deleteBtnText}>Xóa</Text>
-                  </Pressable>
-                </View>
-              </View>
-            ) : (
-              <>
-                <View style={styles.drawerRow}>
-                  <View style={styles.stepper}>
-                    <Pressable
-                      style={styles.stepBtn}
-                      onPress={() =>
-                        handleStepGrams(row.localId, -stepDelta, minStep)
-                      }
-                    >
-                      <Text style={styles.stepBtnText}>−{stepDelta}</Text>
-                    </Pressable>
-                    <View style={styles.gramInputWrap}>
-                      <TextInput
-                        style={[styles.gramInput, TABULAR_NUMS]}
-                        value={row.gramsText}
-                        onChangeText={(t) => handleGramsChange(row.localId, t)}
-                        keyboardType="decimal-pad"
-                        selectTextOnFocus
-                      />
-                      <Text style={styles.gramUnit}>g</Text>
-                    </View>
-                    <Pressable
-                      style={styles.stepBtn}
-                      onPress={() =>
-                        handleStepGrams(row.localId, stepDelta, minStep)
-                      }
-                    >
-                      <Text style={styles.stepBtnText}>+{stepDelta}</Text>
-                    </Pressable>
-                  </View>
-
-                  <Pressable
-                    style={styles.deleteBtn}
-                    onPress={() => handleDeleteRow(row.localId)}
-                  >
-                    <Text style={styles.deleteBtnText}>Xóa</Text>
-                  </Pressable>
-                </View>
-
-                {row.candidates.length > 1 || isAiEstimate ? (
-                  <View style={styles.candWrap}>
-                    {row.candidates.slice(0, 3).map((cand) => {
-                      const selected = cand.food_id === row.selectedFoodId;
-                      return (
-                        <Pressable
-                          key={cand.food_id}
-                          style={[
-                            styles.candChip,
-                            selected && styles.candChipSelected,
-                          ]}
-                          onPress={() => handlePickCandidate(row.localId, cand)}
-                        >
-                          <Text
-                            style={[
-                              styles.candChipText,
-                              selected && styles.candChipTextSelected,
-                            ]}
-                            numberOfLines={1}
-                          >
-                            {cand.name_vi} · {cand.per_100g.kcal}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                ) : null}
-              </>
-            )}
-          </View>
-        ) : null}
-      </View>
-    );
-  };
-
-  const question = parseResult?.questions?.[0];
-
-  const headerTitle = isSkeleton
-    ? inputKind === 'audio'
-      ? 'Đang nghe & phân tích...'
-      : 'Đang phân tích...'
-    : isCookMode
-      ? 'Tạo Nồi mới'
-      : 'Xác nhận bữa ăn';
-
-  return (
-    <Modal
-      visible={visible}
-      animationType="slide"
-      transparent
-      onRequestClose={saving ? undefined : onCancel}
-    >
-      <KeyboardAvoidingView
-        style={[
-          styles.backdrop,
-          Platform.OS === 'android' && keyboardHeight > 0 && { paddingBottom: keyboardHeight },
-        ]}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
-        <View style={styles.sheet}>
-          <View style={styles.handle} />
-
-          {/* Header tối giản */}
-          <View style={styles.header}>
-            <View style={styles.headerTitleWrap}>
-              <Text style={styles.title}>{headerTitle}</Text>
-              {!isSkeleton && isCookMode ? (
-                <View style={styles.modeTag}>
-                  <Text style={styles.modeTagText}>Nấu mẻ</Text>
-                </View>
-              ) : !isSkeleton && hasPotItem ? (
-                <View style={styles.modeTag}>
-                  <Text style={styles.modeTagText}>Ăn từ Nồi</Text>
-                </View>
-              ) : null}
-            </View>
-            <Pressable
-              style={styles.closeBtn}
-              disabled={saving}
-              onPress={onCancel}
+          {/* Ô tên Nồi & số suất dự kiến khi ở chế độ Nấu Nồi */}
+          {isCookMode ? (
+            <View
+              style={styles.potMetaRow}
+              onLayout={(e) => {
+                blockOffsetsRef.current['cook-meta'] = e.nativeEvent.layout.y;
+              }}
             >
-              <Text style={styles.closeBtnText}>✕</Text>
-            </Pressable>
-          </View>
-
-          {isSkeleton ? (
-            <View style={styles.skeletonWrap}>
-              <Animated.View style={[styles.skeletonBar, { opacity: pulseAnim }]} />
-              <Animated.View style={[styles.skeletonCard, { opacity: pulseAnim }]} />
-              <Animated.View style={[styles.skeletonCard, { opacity: pulseAnim }]} />
-              <Animated.View style={[styles.skeletonCardShort, { opacity: pulseAnim }]} />
-            </View>
-          ) : (
-            <>
-              {parseResult?.transcript ? (
-                <View style={styles.transcriptBox}>
-                  <Text style={styles.transcriptText} numberOfLines={2}>
-                    “{parseResult.transcript}”
-                  </Text>
-                </View>
-              ) : null}
-
-              {/* Thanh tổng macro sống */}
-              <View style={styles.totalBar}>
-                <Text style={[styles.totalKcal, TABULAR_NUMS]}>
-                  {formatViNumber(totals.kcal)} kcal
-                </Text>
-                <View style={styles.totalPills}>
-                  <Text style={[styles.macroChip, styles.proteinChip, TABULAR_NUMS]}>
-                    Đạm {Math.round(totals.protein_g)}g
-                  </Text>
-                  <Text style={[styles.macroChip, styles.carbChip, TABULAR_NUMS]}>
-                    TB {Math.round(totals.carb_g)}g
-                  </Text>
-                  <Text style={[styles.macroChip, styles.fatChip, TABULAR_NUMS]}>
-                    Béo {Math.round(totals.fat_g)}g
-                  </Text>
-                </View>
-              </View>
-
-              {/* Ô tên Nồi & số suất dự kiến khi ở chế độ Nấu Nồi */}
-              {isCookMode ? (
-                <View style={styles.potMetaRow}>
-                  <TextInput
-                    style={styles.potNameInput}
-                    value={potName}
-                    onChangeText={(t) => {
-                      setPotName(t);
-                      setValidationErr(null);
-                    }}
-                    placeholder="Tên Nồi (vd: Thịt ba chỉ kho trứng)"
-                    placeholderTextColor={COLORS.inkSubtle}
-                  />
-                  <TextInput
-                    style={[styles.servingsInput, TABULAR_NUMS]}
-                    value={plannedServingsText}
-                    onChangeText={(t) => {
-                      setPlannedServingsText(t);
-                      setValidationErr(null);
-                    }}
-                    placeholder="Số suất"
-                    placeholderTextColor={COLORS.inkSubtle}
-                    keyboardType="decimal-pad"
-                  />
-                </View>
-              ) : null}
-
-              {question ? (
-                <View style={styles.questionBox}>
-                  <Text style={styles.questionText}>{question}</Text>
-                </View>
-              ) : null}
-
-              {validationErr ? (
-                <View style={styles.errorBox}>
-                  <Text style={styles.errorText}>{validationErr}</Text>
-                </View>
-              ) : null}
-
-              {/* Danh sách món / nhóm phân rã */}
-              <ScrollView
-                style={styles.listScroll}
-                contentContainerStyle={styles.listContent}
-                keyboardShouldPersistTaps="handled"
-              >
-                {displayBlocks.length === 0 ? (
-                  <Text style={styles.emptyText}>Chưa nhận diện được món ăn</Text>
-                ) : (
-                  displayBlocks.map((block) => {
-                    if (block.kind === 'single') {
-                      return renderItemRow(block.row, false);
-                    }
-
-                    const groupTotals = sumNutrition(
-                      block.rows.map((r) => r.nutrition),
-                    );
-                    const isSavingThis = savingCustomDish === block.dishName;
-                    const isSavedThis = Boolean(savedCustomDishes[block.dishName]);
-
-                    return (
-                      <View
-                        key={`decomp-${block.dishName}`}
-                        style={styles.decompGroup}
-                      >
-                        <View style={styles.decompHeader}>
-                          <View style={styles.decompTitleWrap}>
-                            <Text style={styles.decompTitle} numberOfLines={1}>
-                              Phân rã: {block.dishName}
-                            </Text>
-                            <Text style={[styles.decompKcal, TABULAR_NUMS]}>
-                              {formatViNumber(groupTotals.kcal)} kcal
-                            </Text>
-                          </View>
-                          {onSaveCustomFood ? (
-                            <Pressable
-                              style={[
-                                styles.customFoodBtn,
-                                isSavedThis && styles.customFoodBtnSaved,
-                              ]}
-                              disabled={isSavingThis || isSavedThis || saving}
-                              onPress={() =>
-                                void handleSaveDecomposedAsCustomFood(
-                                  block.dishName,
-                                  block.rows,
-                                )
-                              }
-                            >
-                              {isSavingThis ? (
-                                <ActivityIndicator size="small" color={COLORS.brandDark} />
-                              ) : (
-                                <Text
-                                  style={[
-                                    styles.customFoodBtnText,
-                                    isSavedThis && styles.customFoodBtnTextSaved,
-                                  ]}
-                                >
-                                  {isSavedThis ? '✓ Đã lưu riêng' : '+ Món riêng'}
-                                </Text>
-                              )}
-                            </Pressable>
-                          ) : null}
-                        </View>
-
-                        <View style={styles.decompItemsWrap}>
-                          {block.rows.map((r) => renderItemRow(r, true))}
-                        </View>
-                      </View>
-                    );
-                  })
-                )}
-              </ScrollView>
-
-              {/* 1 nút hành động chính to rõ ngay tầm ngón cái */}
-              <Pressable
-                style={({ pressed }) => [
-                  styles.saveBtn,
-                  (saving || items.length === 0) && styles.saveBtnDisabled,
-                  pressed && !saving && items.length > 0 && styles.saveBtnPressed,
+              <TextInput
+                style={[styles.potNameInput, saving && styles.inputDisabled]}
+                value={potName}
+                onChangeText={(t) => {
+                  setPotName(t);
+                  clearErrorsOnEdit();
+                }}
+                onFocus={() => scrollToKey('cook-meta')}
+                editable={!saving}
+                placeholder="Tên Nồi (vd: Thịt ba chỉ kho trứng)"
+                placeholderTextColor={COLORS.inkSubtle}
+                accessibilityLabel="Tên Nồi"
+                maxFontSizeMultiplier={FONT_SCALE_CAPS.control}
+              />
+              <TextInput
+                style={[
+                  styles.servingsInput,
+                  TABULAR_NUMS,
+                  saving && styles.inputDisabled,
                 ]}
-                disabled={saving || items.length === 0}
-                onPress={handleSavePress}
-              >
-                {saving ? (
-                  <ActivityIndicator color="#FFFFFF" />
-                ) : (
-                  <Text style={styles.saveBtnText}>
-                    {isCookMode ? 'Lưu Nồi mới' : 'Lưu bữa ăn'}
-                  </Text>
-                )}
-              </Pressable>
-            </>
+                value={plannedServingsText}
+                onChangeText={(t) => {
+                  setPlannedServingsText(t);
+                  clearErrorsOnEdit();
+                }}
+                onFocus={() => scrollToKey('cook-meta')}
+                editable={!saving}
+                placeholder="Số suất"
+                placeholderTextColor={COLORS.inkSubtle}
+                keyboardType="decimal-pad"
+                accessibilityLabel="Số suất dự kiến"
+                maxFontSizeMultiplier={FONT_SCALE_CAPS.control}
+              />
+            </View>
+          ) : null}
+
+          {/* Tối đa 1 câu hỏi làm rõ khi độ tự tin thấp */}
+          {question ? <StatusBanner variant="info" message={question} /> : null}
+
+          {/* V02 — Nhãn đếm số lượng thực phẩm / nguyên liệu gọn nhẹ ngay trước danh sách */}
+          {itemCountLabel ? (
+            <Text
+              style={styles.listCountLabel}
+              numberOfLines={1}
+              maxFontSizeMultiplier={FONT_SCALE_CAPS.tight}
+            >
+              {itemCountLabel}
+            </Text>
+          ) : null}
+
+          {/* Danh sách món ăn / nhóm phân rã */}
+          {displayBlocks.length === 0 ? (
+            <EmptyStateCard
+              illustration={<CategoryIllustration category="meal" size={56} />}
+              title={isCookMode ? 'Chưa có nguyên liệu nào' : 'Chưa nhận diện được món ăn'}
+              description="Bạn có thể đóng thẻ này để nói hoặc nhập lại chi tiết hơn."
+            />
+          ) : (
+            displayBlocks.map((block, blockIdx) => {
+              if (block.kind === 'single_group') {
+                const blockKey = `group-${blockIdx}-${block.rows[0]?.localId ?? 'empty'}`;
+                return (
+                  <View
+                    key={blockKey}
+                    onLayout={(e) => {
+                      blockOffsetsRef.current[blockKey] = e.nativeEvent.layout.y;
+                    }}
+                  >
+                    <SurfaceCard
+                      variant="default"
+                      padding="none"
+                      radius="card"
+                      style={styles.itemsCard}
+                    >
+                      {block.rows.map((row, rowIdx) => (
+                        <View
+                          key={row.localId}
+                          onLayout={(e) => {
+                            rowOffsetsRef.current[row.localId] = {
+                              blockKey,
+                              y: e.nativeEvent.layout.y,
+                            };
+                          }}
+                        >
+                          <ConfirmationItemRow
+                            row={row}
+                            expanded={Boolean(expandedRows[row.localId])}
+                            disabled={saving}
+                            showTopDivider={rowIdx > 0}
+                            onToggleExpand={toggleExpand}
+                            onGramsChange={handleGramsChange}
+                            onStepGrams={handleStepGrams}
+                            onSetPotFraction={handleSetPotFraction}
+                            onStepPotPercent={handleStepPotPercent}
+                            onFlipState={handleFlipState}
+                            onPickCandidate={handlePickCandidate}
+                            onDelete={handleDeleteRow}
+                            onInputFocus={scrollToKey}
+                          />
+                        </View>
+                      ))}
+                    </SurfaceCard>
+                  </View>
+                );
+              }
+
+              const blockKey = `decomp-${block.dishName}`;
+              const groupTotals = sumNutrition(block.rows.map((r) => r.nutrition));
+              const isSavingThis = savingCustomDish === block.dishName;
+              const isSavedThis = Boolean(savedCustomDishes[block.dishName]);
+
+              return (
+                <View
+                  key={blockKey}
+                  onLayout={(e) => {
+                    blockOffsetsRef.current[blockKey] = e.nativeEvent.layout.y;
+                  }}
+                >
+                  <SurfaceCard
+                    variant="default"
+                    padding="none"
+                    radius="card"
+                    style={styles.decompCard}
+                  >
+                    <View style={styles.decompHeader}>
+                      <View style={styles.decompTitleWrap}>
+                        <Text
+                          style={styles.decompTitle}
+                          numberOfLines={1}
+                          maxFontSizeMultiplier={FONT_SCALE_CAPS.control}
+                        >
+                          Phân rã: {block.dishName}
+                        </Text>
+                        <Text
+                          style={[styles.decompKcal, TABULAR_NUMS]}
+                          numberOfLines={1}
+                          maxFontSizeMultiplier={FONT_SCALE_CAPS.tight}
+                        >
+                          {formatViNumber(groupTotals.kcal)} kcal
+                        </Text>
+                      </View>
+
+                      {onSaveCustomFood ? (
+                        <Pressable
+                          style={({ pressed }) => [
+                            styles.customFoodBtn,
+                            isSavedThis && styles.customFoodBtnSaved,
+                            pressed &&
+                              !isSavingThis &&
+                              !isSavedThis &&
+                              !saving &&
+                              styles.customFoodBtnPressed,
+                          ]}
+                          disabled={isSavingThis || isSavedThis || saving}
+                          hitSlop={6}
+                          onPress={() =>
+                            void handleSaveDecomposedAsCustomFood(
+                              block.dishName,
+                              block.rows,
+                            )
+                          }
+                          accessibilityRole="button"
+                          accessibilityLabel={
+                            isSavedThis
+                              ? `Đã lưu ${block.dishName} làm món riêng`
+                              : `Lưu ${block.dishName} làm món riêng`
+                          }
+                        >
+                          {isSavingThis ? (
+                            <ActivityIndicator size="small" color={COLORS.forest} />
+                          ) : (
+                            <Text
+                              style={[
+                                styles.customFoodBtnText,
+                                isSavedThis && styles.customFoodBtnTextSaved,
+                              ]}
+                              maxFontSizeMultiplier={FONT_SCALE_CAPS.tight}
+                            >
+                              {isSavedThis ? '✓ Đã lưu riêng' : '+ Món riêng'}
+                            </Text>
+                          )}
+                        </Pressable>
+                      ) : null}
+                    </View>
+
+                    {block.rows.map((row, rowIdx) => (
+                      <View
+                        key={row.localId}
+                        onLayout={(e) => {
+                          rowOffsetsRef.current[row.localId] = {
+                            blockKey,
+                            y: e.nativeEvent.layout.y,
+                          };
+                        }}
+                      >
+                        <ConfirmationItemRow
+                          row={row}
+                          expanded={Boolean(expandedRows[row.localId])}
+                          disabled={saving}
+                          showTopDivider={rowIdx > 0}
+                          onToggleExpand={toggleExpand}
+                          onGramsChange={handleGramsChange}
+                          onStepGrams={handleStepGrams}
+                          onSetPotFraction={handleSetPotFraction}
+                          onStepPotPercent={handleStepPotPercent}
+                          onFlipState={handleFlipState}
+                          onPickCandidate={handlePickCandidate}
+                          onDelete={handleDeleteRow}
+                          onInputFocus={scrollToKey}
+                        />
+                      </View>
+                    ))}
+                  </SurfaceCard>
+                </View>
+              );
+            })
           )}
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
+        </ScrollView>
+      )}
+    </BottomSheetModal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(17, 24, 39, 0.45)',
-    justifyContent: 'flex-end',
+  sheetBody: {
+    flexShrink: 1,
+    gap: 0,
   },
-  sheet: {
-    backgroundColor: COLORS.canvas,
-    borderTopLeftRadius: RADII.hero,
-    borderTopRightRadius: RADII.hero,
-    maxHeight: '88%',
-    paddingTop: 10,
-    paddingHorizontal: 16,
-    paddingBottom: Platform.OS === 'android' ? 18 : 26,
-    gap: 10,
-  },
-  handle: {
-    width: 38,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: COLORS.borderStrong,
-    alignSelf: 'center',
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  headerTitleWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  title: {
-    fontSize: 19,
-    fontWeight: '800',
-    color: COLORS.ink,
-  },
-  modeTag: {
-    backgroundColor: COLORS.brandSoft,
-    borderRadius: RADII.pill,
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-  },
-  modeTagText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: COLORS.brandDark,
-  },
-  closeBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: RADII.pill,
-    backgroundColor: COLORS.surfaceSubtle,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  closeBtnText: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: COLORS.inkSecondary,
-  },
-  transcriptBox: {
-    backgroundColor: COLORS.surfaceSubtle,
-    borderRadius: RADII.control,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  transcriptText: {
-    fontSize: 13,
-    fontStyle: 'italic',
-    color: COLORS.inkSecondary,
-    lineHeight: 18,
-  },
-  skeletonWrap: {
-    gap: 10,
-    paddingVertical: 6,
-    paddingBottom: 14,
-  },
-  skeletonBar: {
-    height: 44,
-    borderRadius: RADII.card,
-    backgroundColor: COLORS.border,
-  },
-  skeletonCard: {
-    height: 68,
-    borderRadius: RADII.card,
-    backgroundColor: COLORS.border,
-  },
-  skeletonCardShort: {
-    height: 52,
-    borderRadius: RADII.card,
-    backgroundColor: COLORS.border,
-  },
-  totalBar: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: COLORS.surface,
-    borderRadius: RADII.card,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  totalKcal: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: COLORS.ink,
-  },
-  totalPills: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  macroChip: {
-    fontSize: 11,
-    fontWeight: '700',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: RADII.pill,
-    overflow: 'hidden',
-  },
-  proteinChip: {
-    backgroundColor: COLORS.proteinSoft,
-    color: COLORS.protein,
-  },
-  carbChip: {
-    backgroundColor: COLORS.carbSoft,
-    color: COLORS.carb,
-  },
-  fatChip: {
-    backgroundColor: COLORS.fatSoft,
-    color: COLORS.fat,
-  },
-  potMetaRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  potNameInput: {
-    flex: 1,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.borderStrong,
-    borderRadius: RADII.control,
-    paddingHorizontal: 12,
-    minHeight: 42,
-    fontSize: 14,
-    fontWeight: '700',
-    color: COLORS.ink,
-  },
-  servingsInput: {
-    width: 84,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.borderStrong,
-    borderRadius: RADII.control,
-    paddingHorizontal: 10,
-    minHeight: 42,
-    fontSize: 13,
-    fontWeight: '700',
-    color: COLORS.ink,
-    textAlign: 'center',
-  },
-  questionBox: {
-    backgroundColor: COLORS.proteinSoft,
-    borderRadius: RADII.control,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-  },
-  questionText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: COLORS.protein,
-  },
-  errorBox: {
-    backgroundColor: COLORS.dangerSoft,
-    borderRadius: RADII.control,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-  },
-  errorText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.danger,
+  botanicalSprig: {
+    opacity: 0.84,
   },
   listScroll: {
     flexGrow: 0,
   },
   listContent: {
-    gap: 8,
-    paddingBottom: 4,
+    gap: SPACE.md,
+    paddingBottom: SPACE.xs,
   },
-  emptyText: {
+  contextBlock: {
+    gap: SPACE.sm,
+  },
+  modeTag: {
+    alignSelf: 'flex-start',
+    backgroundColor: COLORS.sageSoft,
+    borderWidth: BORDER_WIDTH.hairline,
+    borderColor: COLORS.sageBorder,
+    borderRadius: RADII.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+  },
+  modeTagText: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    lineHeight: 16,
+    color: COLORS.forest,
+  },
+  transcriptBox: {
+    backgroundColor: COLORS.surfaceSubtle,
+    borderRadius: RADII.control,
+    borderWidth: BORDER_WIDTH.hairline,
+    borderColor: COLORS.border,
+    paddingHorizontal: SPACE.md,
+    paddingVertical: SPACE.sm + 1,
+  },
+  transcriptText: {
+    fontSize: 13.5,
+    fontStyle: 'italic',
+    lineHeight: 19,
+    color: COLORS.inkSecondary,
+  },
+  potMetaRow: {
+    flexDirection: 'row',
+    gap: SPACE.sm,
+  },
+  potNameInput: {
+    flex: 1,
+    backgroundColor: COLORS.surfaceElevated,
+    borderWidth: BORDER_WIDTH.hairline,
+    borderColor: COLORS.borderStrong,
+    borderRadius: RADII.control,
+    paddingHorizontal: SPACE.md,
+    minHeight: TOUCH_TARGET.min,
+    fontSize: 14,
+    fontWeight: '700',
+    color: COLORS.ink,
+  },
+  servingsInput: {
+    width: 88,
+    backgroundColor: COLORS.surfaceElevated,
+    borderWidth: BORDER_WIDTH.hairline,
+    borderColor: COLORS.borderStrong,
+    borderRadius: RADII.control,
+    paddingHorizontal: SPACE.sm + 2,
+    minHeight: TOUCH_TARGET.min,
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: COLORS.ink,
     textAlign: 'center',
-    color: COLORS.inkSubtle,
-    fontSize: 13,
-    paddingVertical: 20,
   },
-  decompGroup: {
-    backgroundColor: COLORS.surface,
-    borderRadius: RADII.card,
-    borderWidth: 1,
-    borderColor: COLORS.brandBorder,
+  inputDisabled: {
+    opacity: 0.55,
+  },
+  listCountLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    lineHeight: 16,
+    color: COLORS.inkMuted,
+    paddingHorizontal: 2,
+    marginBottom: -4,
+  },
+  itemsCard: {
     overflow: 'hidden',
+  },
+  decompCard: {
+    overflow: 'hidden',
+    borderColor: COLORS.sageBorder,
   },
   decompHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    backgroundColor: COLORS.brandSoft,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    gap: 8,
+    backgroundColor: COLORS.sageSoft,
+    borderBottomWidth: BORDER_WIDTH.hairline,
+    borderBottomColor: COLORS.sageBorder,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    gap: SPACE.sm,
   },
   decompTitleWrap: {
     flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
+    minWidth: 0,
+    gap: 1,
   },
   decompTitle: {
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: '800',
-    color: COLORS.brandDark,
-    flexShrink: 1,
+    lineHeight: 18,
+    color: COLORS.forest,
   },
   decompKcal: {
     fontSize: 12,
     fontWeight: '700',
+    lineHeight: 16,
     color: COLORS.inkSecondary,
   },
   customFoodBtn: {
     backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.brand,
+    borderWidth: BORDER_WIDTH.hairline,
+    borderColor: COLORS.forest,
     borderRadius: RADII.pill,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    minHeight: 30,
+    paddingHorizontal: SPACE.md,
+    minHeight: 34,
+    alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   customFoodBtnSaved: {
-    backgroundColor: COLORS.brand,
-    borderColor: COLORS.brand,
+    backgroundColor: COLORS.forest,
+    borderColor: COLORS.forest,
+  },
+  customFoodBtnPressed: {
+    opacity: 0.82,
   },
   customFoodBtnText: {
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: '800',
-    color: COLORS.brandDark,
+    lineHeight: 15,
+    color: COLORS.forest,
   },
   customFoodBtnTextSaved: {
-    color: '#FFFFFF',
+    color: COLORS.inkOnForest,
   },
-  decompItemsWrap: {
-    padding: 6,
-    gap: 6,
-    backgroundColor: COLORS.canvas,
+  footerWrap: {
+    gap: SPACE.sm + 2,
   },
-  groupItemCard: {
-    backgroundColor: COLORS.surface,
+  skeletonWrap: {
+    gap: SPACE.md,
+    paddingBottom: SPACE.sm,
+  },
+  skeletonTranscript: {
+    height: 40,
     borderRadius: RADII.control,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    overflow: 'hidden',
+    backgroundColor: COLORS.surfaceSubtle,
   },
-  itemCard: {
-    backgroundColor: COLORS.surface,
-    borderRadius: RADII.card,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    overflow: 'hidden',
+  skeletonCardBox: {
+    gap: SPACE.md,
   },
-  itemCardAmber: {
-    borderColor: COLORS.amberBorder,
-    backgroundColor: COLORS.amberSoft,
-  },
-  itemCardOil: {
-    borderColor: COLORS.amberBorder,
-  },
-  itemSummary: {
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    gap: 5,
-  },
-  itemTopRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: 8,
-  },
-  itemTitleRow: {
+  skeletonRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
+    gap: SPACE.md,
+  },
+  skeletonCircle: {
+    width: 48,
+    height: 48,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.surfaceSubtle,
+  },
+  skeletonLines: {
     flex: 1,
+    gap: SPACE.sm,
   },
-  itemName: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: COLORS.ink,
-    flexShrink: 1,
-  },
-  potBadge: {
-    backgroundColor: COLORS.brandSoft,
-    borderRadius: RADII.pill,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-  },
-  potBadgeText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: COLORS.brandDark,
-  },
-  oilBadge: {
-    backgroundColor: COLORS.amberSoft,
-    borderWidth: 1,
-    borderColor: COLORS.amberBorder,
-    borderRadius: RADII.pill,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-  },
-  oilBadgeText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: COLORS.amberDark,
-  },
-  statePill: {
-    borderRadius: RADII.pill,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-  },
-  statePillRaw: {
-    backgroundColor: COLORS.brandSoft,
-  },
-  statePillCooked: {
+  skeletonLineWide: {
+    height: 16,
+    width: '72%',
+    borderRadius: RADII.chip,
     backgroundColor: COLORS.surfaceSubtle,
   },
-  statePillText: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  statePillTextRaw: {
-    color: COLORS.brandDark,
-  },
-  statePillTextCooked: {
-    color: COLORS.inkSecondary,
-  },
-  itemKcal: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: COLORS.ink,
-  },
-  itemBottomRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: 8,
-  },
-  itemMeta: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: COLORS.inkMuted,
-    flex: 1,
-  },
-  quickActionLinks: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  removeOilLink: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.danger,
-  },
-  editLink: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.brandDark,
-  },
-  flagRow: {
-    flexDirection: 'row',
-    gap: 6,
-    marginTop: 2,
-  },
-  aiPill: {
-    backgroundColor: '#FEF3C7',
-    borderRadius: RADII.pill,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-  },
-  aiPillText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: COLORS.amberDark,
-  },
-  lowConfPill: {
-    backgroundColor: COLORS.proteinSoft,
-    borderRadius: RADII.pill,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-  },
-  lowConfPillText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: COLORS.protein,
-  },
-  drawer: {
-    borderTopWidth: 1,
-    borderTopColor: COLORS.surfaceSubtle,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    gap: 10,
-    backgroundColor: COLORS.surface,
-  },
-  potDrawer: {
-    gap: 10,
-  },
-  potChipRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 6,
-  },
-  stepBtnSmall: {
+  skeletonLineShort: {
+    height: 12,
+    width: '46%',
+    borderRadius: RADII.chip,
     backgroundColor: COLORS.surfaceSubtle,
-    borderRadius: RADII.pill,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
   },
-  potPctLabel: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: COLORS.inkSecondary,
+  skeletonDivider: {
+    height: 1,
+    backgroundColor: COLORS.divider,
   },
-  drawerRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: 8,
-  },
-  stepper: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  stepBtn: {
-    backgroundColor: COLORS.surfaceSubtle,
-    borderRadius: RADII.control,
-    paddingHorizontal: 11,
-    paddingVertical: 8,
-  },
-  stepBtnText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: COLORS.ink,
-  },
-  gramInputWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: COLORS.borderStrong,
-    borderRadius: RADII.control,
-    paddingHorizontal: 10,
-    minWidth: 74,
-    backgroundColor: COLORS.surface,
-  },
-  gramInput: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: COLORS.ink,
-    paddingVertical: 6,
-    minWidth: 44,
-    textAlign: 'right',
-  },
-  gramUnit: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: COLORS.inkMuted,
-    marginLeft: 3,
-  },
-  deleteBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: RADII.control,
-    backgroundColor: COLORS.dangerSoft,
-  },
-  deleteBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.danger,
-  },
-  candWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  candChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: RADII.pill,
-    backgroundColor: COLORS.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  candChipSelected: {
-    backgroundColor: COLORS.brandSoft,
-    borderColor: COLORS.brand,
-  },
-  candChipText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.inkSecondary,
-  },
-  candChipTextSelected: {
-    color: COLORS.brandDark,
-    fontWeight: '700',
-  },
-  saveBtn: {
-    backgroundColor: COLORS.brand,
+  skeletonSummary: {
+    height: 92,
     borderRadius: RADII.card,
-    paddingVertical: 15,
-    alignItems: 'center',
-    minHeight: 52,
-    justifyContent: 'center',
-  },
-  saveBtnDisabled: {
-    backgroundColor: COLORS.borderStrong,
-  },
-  saveBtnPressed: {
-    opacity: 0.88,
-  },
-  saveBtnText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '800',
+    backgroundColor: COLORS.surfaceSubtle,
   },
 });

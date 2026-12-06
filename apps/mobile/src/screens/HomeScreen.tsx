@@ -97,6 +97,7 @@ export function HomeScreen({
   const [pendingParse, setPendingParse] = useState<ParseResponse | null>(null);
   const [pendingInputKind, setPendingInputKind] = useState<'text' | 'audio'>('text');
   const [savingMeal, setSavingMeal] = useState(false);
+  const [confirmSaveError, setConfirmSaveError] = useState<string | null>(null);
   const [openTextSignal, setOpenTextSignal] = useState(0);
 
   // Luồng chụp nhãn dinh dưỡng (M5)
@@ -118,6 +119,10 @@ export function HomeScreen({
   const [voiceSheetMounted, setVoiceSheetMounted] = useState(false);
   const voiceSheetMountedRef = useRef(false);
   voiceSheetMountedRef.current = voiceSheetMounted;
+  const [confirmSheetMounted, setConfirmSheetMounted] = useState(false);
+  const confirmSheetMountedRef = useRef(false);
+  confirmSheetMountedRef.current = confirmSheetMounted;
+  const confirmSubmitLockRef = useRef(false);
   const pendingOpenTextAfterDismissRef = useRef(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusToast, setStatusToast] = useState<string | null>(null);
@@ -217,9 +222,11 @@ export function HomeScreen({
 
   const handleSubmitText = useCallback(
     async (text: string): Promise<boolean> => {
+      if (confirmSheetMountedRef.current) return false;
       cleanupPendingAudio();
       const runId = ++activeParseRunIdRef.current;
       setErrorMsg(null);
+      setConfirmSaveError(null);
       setLoadFailed(false);
       setPendingInputKind('text');
       setPendingParse(null);
@@ -288,6 +295,7 @@ export function HomeScreen({
 
       cleanupPendingAudio();
       pendingAudioUriRef.current = capture.uri;
+      setConfirmSaveError(null);
       setActivePots(pots);
       setPendingInputKind('audio');
       setPendingParse(result);
@@ -295,6 +303,8 @@ export function HomeScreen({
   });
 
   const isVoiceSessionActive = voiceState.sheetVisible;
+  const confirmVisible =
+    !isVoiceSessionActive && !voiceSheetMounted && (parsing || pendingParse !== null);
 
   useEffect(() => {
     if (isVoiceSessionActive) {
@@ -302,6 +312,12 @@ export function HomeScreen({
       setVoiceSheetMounted(true);
     }
   }, [isVoiceSessionActive]);
+
+  useEffect(() => {
+    if (confirmVisible) {
+      setConfirmSheetMounted(true);
+    }
+  }, [confirmVisible]);
 
   const handleVoiceSheetDismissed = useCallback(() => {
     setVoiceSheetMounted(false);
@@ -311,8 +327,24 @@ export function HomeScreen({
     }
   }, []);
 
+  const handleConfirmSheetDismissed = useCallback(() => {
+    setConfirmSheetMounted(false);
+    setConfirmSaveError(null);
+  }, []);
+
+  const handleClearConfirmSaveError = useCallback(() => {
+    setConfirmSaveError(null);
+  }, []);
+
   const handleStartVoiceSession = useCallback(() => {
-    if (parsing || parsingLabel || savingMeal || savingLabel || voiceSheetMountedRef.current) {
+    if (
+      parsing ||
+      parsingLabel ||
+      savingMeal ||
+      savingLabel ||
+      voiceSheetMountedRef.current ||
+      confirmSheetMountedRef.current
+    ) {
       return;
     }
     setErrorMsg(null);
@@ -348,25 +380,33 @@ export function HomeScreen({
   }, [closeVoiceSheet]);
 
   const handleOpenCamera = useCallback(() => {
-    if (!isVoiceSessionActive && !voiceSheetMountedRef.current) {
+    if (
+      !isVoiceSessionActive &&
+      !voiceSheetMountedRef.current &&
+      !confirmSheetMountedRef.current
+    ) {
       setCameraVisible(true);
     }
   }, [isVoiceSessionActive]);
 
-  const handleCancelConfirmation = () => {
-    if (savingMeal) return;
+  const handleCancelConfirmation = useCallback(() => {
+    if (savingMeal || confirmSubmitLockRef.current) return;
     activeParseRunIdRef.current += 1;
     setParsing(false);
     setPendingParse(null);
+    setConfirmSaveError(null);
     cleanupPendingAudio();
-  };
+  }, [savingMeal, cleanupPendingAudio]);
 
   const handleSaveConfirmedMeal = async (payload: {
     items: CommitMealItemInput[];
     transcript: string | null;
     wasEdited: boolean;
   }) => {
+    if (confirmSubmitLockRef.current) return;
+    confirmSubmitLockRef.current = true;
     setSavingMeal(true);
+    setConfirmSaveError(null);
     setErrorMsg(null);
     setLoadFailed(false);
     try {
@@ -385,14 +425,18 @@ export function HomeScreen({
       }
       await loadData('silent');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Lỗi lưu bữa ăn.');
+      setConfirmSaveError(err instanceof Error ? err.message : 'Lỗi lưu bữa ăn.');
     } finally {
+      confirmSubmitLockRef.current = false;
       setSavingMeal(false);
     }
   };
 
   const handleSaveConfirmedPot = async (payload: SavePotSubmitPayload) => {
+    if (confirmSubmitLockRef.current) return;
+    confirmSubmitLockRef.current = true;
     setSavingMeal(true);
+    setConfirmSaveError(null);
     setErrorMsg(null);
     setLoadFailed(false);
     try {
@@ -404,15 +448,16 @@ export function HomeScreen({
       });
       setPendingParse(null);
       cleanupPendingAudio();
-      const pots = await fetchActivePots(userId).catch(() => activePots);
+      const pots = await fetchActivePots(userId).catch(() => activePotsRef.current);
       setActivePots(pots);
       onPotCreated({
         potName: payload.name,
         defaultOilUpdated: Boolean(res.default_oil_updated),
       });
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Lỗi lưu Nồi mới.');
+      setConfirmSaveError(err instanceof Error ? err.message : 'Lỗi lưu Nồi mới.');
     } finally {
+      confirmSubmitLockRef.current = false;
       setSavingMeal(false);
     }
   };
@@ -704,12 +749,15 @@ export function HomeScreen({
 
       {/* Thẻ xác nhận dạng Bottom Sheet — chỉ mở sau khi VoiceRecordingSheet đóng xong để tránh chồng 2 modal */}
       <ConfirmationCard
-        visible={!isVoiceSessionActive && !voiceSheetMounted && (parsing || pendingParse !== null)}
+        visible={confirmVisible}
         loading={parsing}
         inputKind={pendingInputKind}
         parseResult={pendingParse}
         activePots={activePots}
         saving={savingMeal}
+        saveError={confirmSaveError}
+        onClearSaveError={handleClearConfirmSaveError}
+        onDismissed={handleConfirmSheetDismissed}
         onCancel={handleCancelConfirmation}
         onSave={(payload) => void handleSaveConfirmedMeal(payload)}
         onSavePot={(payload) => void handleSaveConfirmedPot(payload)}

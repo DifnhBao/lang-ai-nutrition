@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Pressable,
   ScrollView,
@@ -7,6 +7,9 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import type { ParseResponse } from '../shared/schemas/parse';
+import type { PotWithIngredients } from '../lib/api';
+import { ConfirmationCard } from '../components/ConfirmationCard';
 import {
   BORDER_WIDTH,
   calcBmi,
@@ -230,6 +233,724 @@ const D11_INTENTIONAL_FALLBACK_CASES: ReadonlyArray<{
   { label: 'Mì tôm (món ghép)', reason: 'Guard · Không nhầm với tôm', query: { name: 'Mì tôm' } },
 ];
 
+type Phase5PreviewCaseId =
+  | 'meal_standard'
+  | 'meal_long_list'
+  | 'ai_estimate_candidates'
+  | 'oil_suggestion'
+  | 'decomposed_dish'
+  | 'eat_from_pot'
+  | 'cook_pot'
+  | 'skeleton'
+  | 'empty'
+  | 'save_error_busy';
+
+const DEV_PARSE_META: ParseResponse['meta'] = {
+  model: 'dev-local-fixture',
+  escalated: false,
+  latency_ms: { llm: 0, embed: 0, match: 0, total: 0 },
+};
+
+const DEV_ACTIVE_POTS: ReadonlyArray<PotWithIngredients> = [
+  {
+    id: '00000000-0000-4000-8000-000000000101',
+    user_id: '00000000-0000-4000-8000-000000000001',
+    name: 'Thịt ba chỉ kho trứng vịt',
+    cooking_method: 'kho',
+    total_raw_grams: 1360,
+    total_cooked_grams: null,
+    planned_servings: 4,
+    consumed_fraction: 0.25,
+    total_kcal: 3420,
+    total_protein_g: 186,
+    total_carb_g: 28,
+    total_fat_g: 284,
+    status: 'active',
+    cooked_at: '2026-12-02T05:00:00+07:00',
+    client_id: '00000000-0000-4000-8000-000000000201',
+    pot_ingredients: [],
+  },
+  {
+    id: '00000000-0000-4000-8000-000000000102',
+    user_id: '00000000-0000-4000-8000-000000000001',
+    name: 'Cá kho tộ',
+    cooking_method: 'kho',
+    total_raw_grams: 1000,
+    total_cooked_grams: 900,
+    planned_servings: 3,
+    consumed_fraction: 0,
+    total_kcal: 1620,
+    total_protein_g: 192,
+    total_carb_g: 24,
+    total_fat_g: 84,
+    status: 'active',
+    cooked_at: '2026-12-02T06:00:00+07:00',
+    client_id: '00000000-0000-4000-8000-000000000202',
+    pot_ingredients: [],
+  },
+];
+
+function buildDevPhase5Fixture(caseId: Phase5PreviewCaseId): {
+  loading: boolean;
+  inputKind: 'text' | 'audio';
+  parseResult: ParseResponse | null;
+} {
+  if (caseId === 'skeleton') {
+    return { loading: true, inputKind: 'text', parseResult: null };
+  }
+
+  if (caseId === 'empty') {
+    return {
+      loading: false,
+      inputKind: 'text',
+      parseResult: {
+        request_id: '00000000-0000-4000-8000-000000000901',
+        transcript: 'Hôm nay uống nước lọc thôi',
+        intent: 'meal',
+        items: [],
+        meta: DEV_PARSE_META,
+      },
+    };
+  }
+
+  if (caseId === 'meal_standard') {
+    return {
+      loading: false,
+      inputKind: 'audio',
+      parseResult: {
+        request_id: '00000000-0000-4000-8000-000000000902',
+        transcript: 'Trưa nay ăn hai bát cơm trắng, hai lạng ức gà, đĩa rau muống luộc và một quả chuối.',
+        intent: 'meal',
+        items: [
+          {
+            raw_name: 'cơm trắng',
+            grams: 360,
+            state: 'cooked',
+            confidence: 0.96,
+            match: {
+              food_id: '00000000-0000-4000-8000-000000001001',
+              candidates: [
+                {
+                  food_id: '00000000-0000-4000-8000-000000001001',
+                  name_vi: 'Cơm trắng',
+                  state: 'cooked',
+                  source: 'vn_fct',
+                  score: 0.98,
+                  in_pantry: false,
+                  is_custom: false,
+                  cooked_yield_factor: 2.5,
+                  per_100g: { kcal: 130, protein_g: 2.7, carb_g: 28.2, fat_g: 0.3, edible_ratio: 1, cooked_yield_factor: 2.5 },
+                },
+              ],
+            },
+            nutrition: { kcal: 468, protein_g: 9.7, carb_g: 101.5, fat_g: 1.1 },
+            flags: [],
+          },
+          {
+            raw_name: 'ức gà',
+            grams: 200,
+            state: 'cooked',
+            confidence: 0.95,
+            match: {
+              food_id: '00000000-0000-4000-8000-000000001002',
+              candidates: [
+                {
+                  food_id: '00000000-0000-4000-8000-000000001002',
+                  name_vi: 'Ức gà phi lê',
+                  state: 'raw',
+                  source: 'usda',
+                  score: 0.94,
+                  in_pantry: true,
+                  is_custom: false,
+                  cooked_yield_factor: 0.75,
+                  per_100g: { kcal: 120, protein_g: 22.5, carb_g: 0, fat_g: 2.6, edible_ratio: 1, cooked_yield_factor: 0.75 },
+                },
+              ],
+            },
+            nutrition: { kcal: 320, protein_g: 60, carb_g: 0, fat_g: 6.9 },
+            flags: [],
+          },
+          {
+            raw_name: 'rau muống luộc',
+            grams: 150,
+            state: 'cooked',
+            confidence: 0.93,
+            match: {
+              food_id: '00000000-0000-4000-8000-000000001003',
+              candidates: [
+                {
+                  food_id: '00000000-0000-4000-8000-000000001003',
+                  name_vi: 'Rau muống luộc',
+                  state: 'cooked',
+                  source: 'vn_fct',
+                  score: 0.96,
+                  in_pantry: false,
+                  is_custom: false,
+                  cooked_yield_factor: 0.85,
+                  per_100g: { kcal: 25, protein_g: 2.8, carb_g: 3.1, fat_g: 0.2, edible_ratio: 1, cooked_yield_factor: 0.85 },
+                },
+              ],
+            },
+            nutrition: { kcal: 37.5, protein_g: 4.2, carb_g: 4.7, fat_g: 0.3 },
+            flags: [],
+          },
+          {
+            raw_name: 'chuối tiêu',
+            grams: 110,
+            state: 'raw',
+            confidence: 0.97,
+            match: {
+              food_id: '00000000-0000-4000-8000-000000001004',
+              candidates: [
+                {
+                  food_id: '00000000-0000-4000-8000-000000001004',
+                  name_vi: 'Chuối tiêu',
+                  state: 'raw',
+                  source: 'vn_fct',
+                  score: 0.97,
+                  in_pantry: false,
+                  is_custom: false,
+                  cooked_yield_factor: null,
+                  per_100g: { kcal: 97, protein_g: 1.5, carb_g: 22.2, fat_g: 0.4, edible_ratio: 0.72 },
+                },
+              ],
+            },
+            nutrition: { kcal: 76.8, protein_g: 1.2, carb_g: 17.6, fat_g: 0.3 },
+            flags: [],
+          },
+        ],
+        meta: DEV_PARSE_META,
+      },
+    };
+  }
+
+  if (caseId === 'meal_long_list') {
+    const longFoods: Array<{
+      id: string;
+      name: string;
+      state: 'raw' | 'cooked' | 'na';
+      source: 'vn_fct' | 'usda' | 'label' | 'user';
+      grams: number;
+      kcal100: number;
+      p100: number;
+      c100: number;
+      f100: number;
+    }> = [
+      { id: '00000000-0000-4000-8000-000000001101', name: 'Bánh mì trắng Việt Nam giòn đặc ruột', state: 'cooked', source: 'vn_fct', grams: 120, kcal100: 249, p100: 7.9, c100: 52.6, f100: 0.8 },
+      { id: '00000000-0000-4000-8000-000000001102', name: 'Cá ngừ đóng hộp ngâm nước nguyên miếng', state: 'na', source: 'usda', grams: 140, kcal100: 116, p100: 25.5, c100: 0, f100: 0.8 },
+      { id: '00000000-0000-4000-8000-000000001103', name: 'Thịt nạc vai heo chín thái lát', state: 'cooked', source: 'usda', grams: 150, kcal100: 215, p100: 26, c100: 0, f100: 12 },
+      { id: '00000000-0000-4000-8000-000000001104', name: 'Sữa chua không đường lên men tự nhiên', state: 'na', source: 'label', grams: 100, kcal100: 62, p100: 3.6, c100: 4.8, f100: 3.2 },
+      { id: '00000000-0000-4000-8000-000000001105', name: 'Khoai lang luộc mật dẻo', state: 'cooked', source: 'vn_fct', grams: 200, kcal100: 119, p100: 0.8, c100: 28.5, f100: 0.2 },
+      { id: '00000000-0000-4000-8000-000000001106', name: 'Bông cải xanh luộc chín tới', state: 'cooked', source: 'usda', grams: 150, kcal100: 35, p100: 2.4, c100: 7.2, f100: 0.4 },
+      { id: '00000000-0000-4000-8000-000000001107', name: 'Bơ đậu phộng nguyên chất không đường', state: 'na', source: 'user', grams: 30, kcal100: 588, p100: 25, c100: 20, f100: 50 },
+    ];
+    return {
+      loading: false,
+      inputKind: 'text',
+      parseResult: {
+        request_id: '00000000-0000-4000-8000-000000000903',
+        intent: 'meal',
+        items: longFoods.map((f) => ({
+          raw_name: f.name,
+          grams: f.grams,
+          state: f.state,
+          confidence: 0.92,
+          match: {
+            food_id: f.id,
+            candidates: [
+              {
+                food_id: f.id,
+                name_vi: f.name,
+                state: f.state,
+                source: f.source,
+                score: 0.93,
+                in_pantry: false,
+                is_custom: f.source === 'user',
+                per_100g: { kcal: f.kcal100, protein_g: f.p100, carb_g: f.c100, fat_g: f.f100, edible_ratio: 1 },
+              },
+            ],
+          },
+          nutrition: {
+            kcal: Math.round((f.kcal100 * f.grams) / 10) / 10,
+            protein_g: Math.round((f.p100 * f.grams) / 10) / 10,
+            carb_g: Math.round((f.c100 * f.grams) / 10) / 10,
+            fat_g: Math.round((f.f100 * f.grams) / 10) / 10,
+          },
+          flags: [],
+        })),
+        meta: DEV_PARSE_META,
+      },
+    };
+  }
+
+  if (caseId === 'ai_estimate_candidates') {
+    return {
+      loading: false,
+      inputKind: 'audio',
+      parseResult: {
+        request_id: '00000000-0000-4000-8000-000000000904',
+        transcript: 'Tối ăn một cái xúc xích, miếng cá hồi áp chảo với một phần thịt nguội',
+        intent: 'meal',
+        questions: ['Phần xúc xích bạn ăn là loại lớn (80g) hay cây nhỏ (50g)?'],
+        items: [
+          {
+            raw_name: 'xúc xích',
+            grams: 50,
+            state: 'cooked',
+            confidence: 0.52,
+            match: {
+              candidates: [
+                {
+                  food_id: '00000000-0000-4000-8000-000000001201',
+                  name_vi: 'Thịt ba chỉ chín',
+                  state: 'cooked',
+                  source: 'vn_fct',
+                  score: 0.56,
+                  in_pantry: false,
+                  is_custom: false,
+                  per_100g: { kcal: 394, protein_g: 16.5, carb_g: 0, fat_g: 36, edible_ratio: 1 },
+                },
+                {
+                  food_id: '00000000-0000-4000-8000-000000001202',
+                  name_vi: 'Thịt nạc vai heo chín',
+                  state: 'cooked',
+                  source: 'usda',
+                  score: 0.52,
+                  in_pantry: false,
+                  is_custom: false,
+                  per_100g: { kcal: 215, protein_g: 26, carb_g: 0, fat_g: 12, edible_ratio: 1 },
+                },
+                {
+                  food_id: '00000000-0000-4000-8000-000000001203',
+                  name_vi: 'Ức gà luộc',
+                  state: 'cooked',
+                  source: 'usda',
+                  score: 0.48,
+                  in_pantry: false,
+                  is_custom: false,
+                  per_100g: { kcal: 165, protein_g: 31, carb_g: 0, fat_g: 3.6, edible_ratio: 1 },
+                },
+              ],
+            },
+            nutrition: { kcal: 130, protein_g: 6.5, carb_g: 2, fat_g: 10.5 },
+            flags: ['ai_estimate', 'low_confidence'],
+          },
+          {
+            raw_name: 'cá hồi áp chảo',
+            grams: 150,
+            state: 'cooked',
+            confidence: 0.65,
+            match: {
+              food_id: '00000000-0000-4000-8000-000000001204',
+              candidates: [
+                {
+                  food_id: '00000000-0000-4000-8000-000000001204',
+                  name_vi: 'Cá hồi áp chảo',
+                  state: 'cooked',
+                  source: 'usda',
+                  score: 0.72,
+                  in_pantry: false,
+                  is_custom: false,
+                  per_100g: { kcal: 206, protein_g: 22.1, carb_g: 0, fat_g: 12.4, edible_ratio: 1 },
+                },
+                {
+                  food_id: '00000000-0000-4000-8000-000000001205',
+                  name_vi: 'Cá hồi phi lê',
+                  state: 'raw',
+                  source: 'usda',
+                  score: 0.68,
+                  in_pantry: false,
+                  is_custom: false,
+                  cooked_yield_factor: 0.8,
+                  per_100g: { kcal: 208, protein_g: 20.4, carb_g: 0, fat_g: 13.4, edible_ratio: 1, cooked_yield_factor: 0.8 },
+                },
+              ],
+            },
+            nutrition: { kcal: 309, protein_g: 33.2, carb_g: 0, fat_g: 18.6 },
+            flags: ['low_confidence'],
+          },
+        ],
+        meta: DEV_PARSE_META,
+      },
+    };
+  }
+
+  if (caseId === 'oil_suggestion') {
+    return {
+      loading: false,
+      inputKind: 'text',
+      parseResult: {
+        request_id: '00000000-0000-4000-8000-000000000905',
+        intent: 'meal',
+        items: [
+          {
+            raw_name: 'thịt bò xào',
+            grams: 150,
+            state: 'cooked',
+            confidence: 0.91,
+            match: {
+              food_id: '00000000-0000-4000-8000-000000001301',
+              candidates: [
+                {
+                  food_id: '00000000-0000-4000-8000-000000001301',
+                  name_vi: 'Thịt bò chín',
+                  state: 'cooked',
+                  source: 'usda',
+                  score: 0.91,
+                  in_pantry: false,
+                  is_custom: false,
+                  per_100g: { kcal: 250, protein_g: 26, carb_g: 0, fat_g: 15, edible_ratio: 1 },
+                },
+              ],
+            },
+            nutrition: { kcal: 375, protein_g: 39, carb_g: 0, fat_g: 22.5 },
+            flags: [],
+          },
+          {
+            raw_name: 'dầu ăn',
+            grams: 10,
+            state: 'na',
+            confidence: 0.85,
+            match: {
+              food_id: '00000000-0000-4000-8000-000000001302',
+              candidates: [
+                {
+                  food_id: '00000000-0000-4000-8000-000000001302',
+                  name_vi: 'Dầu ăn thực vật',
+                  state: 'na',
+                  source: 'vn_fct',
+                  score: 0.99,
+                  in_pantry: true,
+                  is_custom: false,
+                  per_100g: { kcal: 900, protein_g: 0, carb_g: 0, fat_g: 100, edible_ratio: 1 },
+                },
+              ],
+            },
+            nutrition: { kcal: 90, protein_g: 0, carb_g: 0, fat_g: 10 },
+            flags: ['oil_suggestion'],
+          },
+        ],
+        meta: DEV_PARSE_META,
+      },
+    };
+  }
+
+  if (caseId === 'decomposed_dish') {
+    return {
+      loading: false,
+      inputKind: 'audio',
+      parseResult: {
+        request_id: '00000000-0000-4000-8000-000000000906',
+        transcript: 'Sáng ăn một tô bún bò Huế với một ly trà đá',
+        intent: 'meal',
+        items: [
+          {
+            raw_name: 'bún tươi',
+            grams: 220,
+            state: 'cooked',
+            confidence: 0.9,
+            decomposed_from: 'Bún bò Huế',
+            match: {
+              food_id: '00000000-0000-4000-8000-000000001401',
+              candidates: [
+                {
+                  food_id: '00000000-0000-4000-8000-000000001401',
+                  name_vi: 'Bún tươi',
+                  state: 'cooked',
+                  source: 'vn_fct',
+                  score: 0.96,
+                  in_pantry: false,
+                  is_custom: false,
+                  per_100g: { kcal: 110, protein_g: 1.7, carb_g: 25.7, fat_g: 0, edible_ratio: 1 },
+                },
+              ],
+            },
+            nutrition: { kcal: 242, protein_g: 3.7, carb_g: 56.5, fat_g: 0 },
+            flags: ['decomposed'],
+          },
+          {
+            raw_name: 'thịt bò chín',
+            grams: 100,
+            state: 'cooked',
+            confidence: 0.88,
+            decomposed_from: 'Bún bò Huế',
+            match: {
+              food_id: '00000000-0000-4000-8000-000000001402',
+              candidates: [
+                {
+                  food_id: '00000000-0000-4000-8000-000000001402',
+                  name_vi: 'Thịt bò chín',
+                  state: 'cooked',
+                  source: 'usda',
+                  score: 0.92,
+                  in_pantry: false,
+                  is_custom: false,
+                  per_100g: { kcal: 250, protein_g: 26, carb_g: 0, fat_g: 15, edible_ratio: 1 },
+                },
+              ],
+            },
+            nutrition: { kcal: 250, protein_g: 26, carb_g: 0, fat_g: 15 },
+            flags: ['decomposed'],
+          },
+          {
+            raw_name: 'trà đá',
+            grams: 250,
+            state: 'na',
+            confidence: 0.95,
+            match: {
+              food_id: '00000000-0000-4000-8000-000000001403',
+              candidates: [
+                {
+                  food_id: '00000000-0000-4000-8000-000000001403',
+                  name_vi: 'Trà đá',
+                  state: 'na',
+                  source: 'vn_fct',
+                  score: 0.95,
+                  in_pantry: false,
+                  is_custom: false,
+                  per_100g: { kcal: 2, protein_g: 0, carb_g: 0.5, fat_g: 0, edible_ratio: 1 },
+                },
+              ],
+            },
+            nutrition: { kcal: 5, protein_g: 0, carb_g: 1.3, fat_g: 0 },
+            flags: [],
+          },
+        ],
+        meta: DEV_PARSE_META,
+      },
+    };
+  }
+
+  if (caseId === 'eat_from_pot') {
+    return {
+      loading: false,
+      inputKind: 'audio',
+      parseResult: {
+        request_id: '00000000-0000-4000-8000-000000000907',
+        transcript: 'Trưa ăn một phần ba nồi thịt kho trứng, 250g nồi cá kho tộ và 1 bát cơm',
+        intent: 'eat_from_pot',
+        items: [
+          {
+            raw_name: 'nồi thịt kho trứng',
+            grams: 0,
+            portion_fraction: 1 / 3,
+            state: 'cooked',
+            confidence: 0.92,
+            match: {
+              pot_id: DEV_ACTIVE_POTS[0].id,
+              candidates: [],
+            },
+            nutrition: { kcal: 1140, protein_g: 62, carb_g: 9.3, fat_g: 94.7 },
+            flags: [],
+          },
+          {
+            raw_name: 'nồi cá kho tộ',
+            grams: 250,
+            portion_fraction: 250 / 900,
+            state: 'cooked',
+            confidence: 0.9,
+            match: {
+              pot_id: DEV_ACTIVE_POTS[1].id,
+              candidates: [],
+            },
+            nutrition: { kcal: 450, protein_g: 53.3, carb_g: 6.7, fat_g: 23.3 },
+            flags: [],
+          },
+          {
+            raw_name: 'cơm trắng',
+            grams: 180,
+            state: 'cooked',
+            confidence: 0.97,
+            match: {
+              food_id: '00000000-0000-4000-8000-000000001501',
+              candidates: [
+                {
+                  food_id: '00000000-0000-4000-8000-000000001501',
+                  name_vi: 'Cơm trắng',
+                  state: 'cooked',
+                  source: 'vn_fct',
+                  score: 0.98,
+                  in_pantry: false,
+                  is_custom: false,
+                  per_100g: { kcal: 130, protein_g: 2.7, carb_g: 28.2, fat_g: 0.3, edible_ratio: 1 },
+                },
+              ],
+            },
+            nutrition: { kcal: 234, protein_g: 4.9, carb_g: 50.8, fat_g: 0.5 },
+            flags: [],
+          },
+        ],
+        meta: DEV_PARSE_META,
+      },
+    };
+  }
+
+  if (caseId === 'cook_pot') {
+    return {
+      loading: false,
+      inputKind: 'audio',
+      parseResult: {
+        request_id: '00000000-0000-4000-8000-000000000908',
+        transcript: 'Kho một cân thịt ba chỉ với sáu quả trứng vịt ăn bốn bữa',
+        intent: 'cook',
+        cooking_method: 'kho',
+        pot_name: 'Thịt ba chỉ kho trứng vịt',
+        planned_servings: 4,
+        items: [
+          {
+            raw_name: 'thịt ba chỉ',
+            grams: 1000,
+            state: 'raw',
+            confidence: 0.96,
+            match: {
+              food_id: '00000000-0000-4000-8000-000000001601',
+              candidates: [
+                {
+                  food_id: '00000000-0000-4000-8000-000000001601',
+                  name_vi: 'Thịt ba chỉ',
+                  state: 'raw',
+                  source: 'vn_fct',
+                  score: 0.98,
+                  in_pantry: false,
+                  is_custom: false,
+                  cooked_yield_factor: 0.72,
+                  per_100g: { kcal: 260, protein_g: 16.5, carb_g: 0, fat_g: 21.5, edible_ratio: 1, cooked_yield_factor: 0.72 },
+                },
+              ],
+            },
+            nutrition: { kcal: 2600, protein_g: 165, carb_g: 0, fat_g: 215 },
+            flags: [],
+          },
+          {
+            raw_name: 'trứng vịt',
+            grams: 420,
+            state: 'raw',
+            confidence: 0.95,
+            match: {
+              food_id: '00000000-0000-4000-8000-000000001602',
+              candidates: [
+                {
+                  food_id: '00000000-0000-4000-8000-000000001602',
+                  name_vi: 'Trứng vịt',
+                  state: 'raw',
+                  source: 'vn_fct',
+                  score: 0.97,
+                  in_pantry: false,
+                  is_custom: false,
+                  per_100g: { kcal: 184, protein_g: 13, carb_g: 1, fat_g: 14.2, edible_ratio: 0.88 },
+                },
+              ],
+            },
+            nutrition: { kcal: 680.1, protein_g: 48, carb_g: 3.7, fat_g: 52.5 },
+            flags: [],
+          },
+          {
+            raw_name: 'dầu ăn',
+            grams: 10,
+            state: 'na',
+            confidence: 0.85,
+            match: {
+              food_id: '00000000-0000-4000-8000-000000001603',
+              candidates: [
+                {
+                  food_id: '00000000-0000-4000-8000-000000001603',
+                  name_vi: 'Dầu ăn thực vật',
+                  state: 'na',
+                  source: 'vn_fct',
+                  score: 0.99,
+                  in_pantry: true,
+                  is_custom: false,
+                  per_100g: { kcal: 900, protein_g: 0, carb_g: 0, fat_g: 100, edible_ratio: 1 },
+                },
+              ],
+            },
+            nutrition: { kcal: 90, protein_g: 0, carb_g: 0, fat_g: 10 },
+            flags: ['oil_suggestion'],
+          },
+        ],
+        meta: DEV_PARSE_META,
+      },
+    };
+  }
+
+  // save_error_busy
+  return {
+    loading: false,
+    inputKind: 'text',
+    parseResult: {
+      request_id: '00000000-0000-4000-8000-000000000909',
+      transcript: 'Mô phỏng trạng thái đang lưu & lỗi mạng (0 gọi API/DB thật)',
+      intent: 'meal',
+      items: [
+        {
+          raw_name: 'phở bò',
+          grams: 450,
+          state: 'cooked',
+          confidence: 0.95,
+          match: {
+            food_id: '00000000-0000-4000-8000-000000001701',
+            candidates: [
+              {
+                food_id: '00000000-0000-4000-8000-000000001701',
+                name_vi: 'Phở bò',
+                state: 'cooked',
+                source: 'vn_fct',
+                score: 0.97,
+                in_pantry: false,
+                is_custom: false,
+                per_100g: { kcal: 107, protein_g: 6.2, carb_g: 14.5, fat_g: 2.6, edible_ratio: 1 },
+              },
+            ],
+          },
+          nutrition: { kcal: 481.5, protein_g: 27.9, carb_g: 65.3, fat_g: 11.7 },
+          flags: [],
+        },
+        {
+          raw_name: 'trà đá',
+          grams: 250,
+          state: 'na',
+          confidence: 0.96,
+          match: {
+            food_id: '00000000-0000-4000-8000-000000001702',
+            candidates: [
+              {
+                food_id: '00000000-0000-4000-8000-000000001702',
+                name_vi: 'Trà đá',
+                state: 'na',
+                source: 'vn_fct',
+                score: 0.96,
+                in_pantry: false,
+                is_custom: false,
+                per_100g: { kcal: 2, protein_g: 0, carb_g: 0.5, fat_g: 0, edible_ratio: 1 },
+              },
+            ],
+          },
+          nutrition: { kcal: 5, protein_g: 0, carb_g: 1.3, fat_g: 0 },
+          flags: [],
+        },
+      ],
+      meta: DEV_PARSE_META,
+    },
+  };
+}
+
+const PHASE5_PREVIEW_CASES: ReadonlyArray<{
+  id: Phase5PreviewCaseId;
+  title: string;
+  subtitle: string;
+}> = [
+  { id: 'meal_standard', title: '1. Bữa ăn thường (4 món)', subtitle: 'Transcript · Sống/Chín · Stepper ±50g · Tổng năng lượng' },
+  { id: 'meal_long_list', title: '2. Danh sách dài (7 món) & tên dài', subtitle: 'Cuộn độc lập · Sticky footer · Responsive 360dp' },
+  { id: 'ai_estimate_candidates', title: '3. AI ước tính + Candidates + Câu hỏi', subtitle: 'Auto-expand · 3 ứng viên · Fallback D11 Cá hồi áp chảo' },
+  { id: 'oil_suggestion', title: '4. Dầu gợi ý (oil_suggestion)', subtitle: 'Stepper ±5g · Nút Bỏ dầu 1 chạm' },
+  { id: 'decomposed_dish', title: '5. Phân rã món ghép & + Món riêng', subtitle: 'Nhóm Bún bò Huế · Nút + Món riêng mô phỏng local' },
+  { id: 'eat_from_pot', title: '6. Ăn từ Nồi (tỷ lệ & gram chín)', subtitle: 'Nồi chưa cân 1/3 · Nồi cân chín 250g/900g' },
+  { id: 'cook_pot', title: '7. Nấu Nồi (intent = cook)', subtitle: 'Ô Tên Nồi · Số suất · Nguyên liệu sống + Dầu gợi ý' },
+  { id: 'skeleton', title: '8. Skeleton loading', subtitle: 'Trạng thái đang phân tích văn bản' },
+  { id: 'empty', title: '9. Empty state (0 món)', subtitle: 'EmptyStateCard · Khóa nút xác nhận' },
+  { id: 'save_error_busy', title: '10. Save Error & Busy Lock', subtitle: 'Mô phỏng saving 1,5s → lỗi lưu ngay trong sheet → retry' },
+];
+
 /**
  * Màn hình Prototype kiểm chứng Phase 1 (chỉ truy cập qua Hồ sơ -> Kiểm tra kết nối -> Prototype UI V2).
  * Không thay đổi bất kỳ màn hình sản phẩm nào; dùng để nghiệm thu trực quan trên Samsung Galaxy S23 FE.
@@ -243,9 +964,79 @@ export function DesignSystemPreviewScreen({ onBack }: DesignSystemPreviewScreenP
   const [sampleInput, setSampleInput] = useState('');
   const [showDismissible, setShowDismissible] = useState(true);
 
+  // Mục 10 — Phase 5 AI Confirmation DEV Prototype (cục bộ, 0 API/DB)
+  const [phase5CaseId, setPhase5CaseId] = useState<Phase5PreviewCaseId | null>(null);
+  const [phase5Fixture, setPhase5Fixture] = useState<{
+    loading: boolean;
+    inputKind: 'text' | 'audio';
+    parseResult: ParseResponse | null;
+  }>({ loading: false, inputKind: 'text', parseResult: null });
+  const [phase5Saving, setPhase5Saving] = useState(false);
+  const [phase5SaveError, setPhase5SaveError] = useState<string | null>(null);
+  const [phase5Feedback, setPhase5Feedback] = useState<string | null>(null);
+  const phase5ErrorAttemptRef = useRef(0);
+  const phase5TimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (phase5TimerRef.current) {
+        clearTimeout(phase5TimerRef.current);
+        phase5TimerRef.current = null;
+      }
+    };
+  }, []);
+
   if (!__DEV__) {
     return null;
   }
+
+  const openPhase5Case = (caseId: Phase5PreviewCaseId) => {
+    if (phase5TimerRef.current) {
+      clearTimeout(phase5TimerRef.current);
+      phase5TimerRef.current = null;
+    }
+    phase5ErrorAttemptRef.current = 0;
+    setPhase5Saving(false);
+    setPhase5SaveError(
+      caseId === 'save_error_busy'
+        ? 'Không thể kết nối máy chủ lưu bữa ăn (mô phỏng DEV). Chạm Xác nhận để thử lại.'
+        : null,
+    );
+    setPhase5Feedback(null);
+    setPhase5Fixture(buildDevPhase5Fixture(caseId));
+    setPhase5CaseId(caseId);
+  };
+
+  const closePhase5Case = () => {
+    if (phase5Saving) return;
+    if (phase5TimerRef.current) {
+      clearTimeout(phase5TimerRef.current);
+      phase5TimerRef.current = null;
+    }
+    setPhase5CaseId(null);
+    setPhase5SaveError(null);
+  };
+
+  const simulatePhase5Save = (summaryText: string) => {
+    setPhase5Saving(true);
+    setPhase5SaveError(null);
+    const shouldFailOnce =
+      phase5CaseId === 'save_error_busy' && phase5ErrorAttemptRef.current === 0;
+    phase5TimerRef.current = setTimeout(() => {
+      phase5TimerRef.current = null;
+      setPhase5Saving(false);
+      if (shouldFailOnce) {
+        phase5ErrorAttemptRef.current += 1;
+        setPhase5SaveError(
+          'Mất kết nối mạng trong lúc lưu (mô phỏng DEV). Dữ liệu đã chỉnh vẫn được giữ nguyên — bấm lại để thử.',
+        );
+        return;
+      }
+      setPhase5CaseId(null);
+      setPhase5SaveError(null);
+      setPhase5Feedback(`Mô phỏng thành công (0 ghi DB): ${summaryText}`);
+    }, phase5CaseId === 'save_error_busy' ? 1400 : 450);
+  };
 
   const bmiSample = calcBmi(70, 175);
 
@@ -914,6 +1705,45 @@ export function DesignSystemPreviewScreen({ onBack }: DesignSystemPreviewScreenP
             </View>
           </SurfaceCard>
         </View>
+
+        {/* 10. Phase 5 — AI Confirmation Redesign V2 (dùng component production thật, fixture cục bộ 0 API/DB) */}
+        <View style={styles.section}>
+          <Text style={TYPOGRAPHY.sectionTitle}>
+            10. Phase 5 — AI Confirmation V2 (10 kịch bản kiểm chứng)
+          </Text>
+          <StatusBanner
+            variant="info"
+            message="Mở trực tiếp ConfirmationCard production với dữ liệu cục bộ (__DEV__), không gọi /parse và không ghi DB thật."
+          />
+          {phase5Feedback ? (
+            <StatusBanner
+              variant="success"
+              message={phase5Feedback}
+              onDismiss={() => setPhase5Feedback(null)}
+            />
+          ) : null}
+
+          <SurfaceCard style={styles.illuBlock}>
+            {PHASE5_PREVIEW_CASES.map((tc) => (
+              <Pressable
+                key={tc.id}
+                style={({ pressed }) => [
+                  styles.phase5RowBtn,
+                  pressed && styles.phase5RowBtnPressed,
+                ]}
+                onPress={() => openPhase5Case(tc.id)}
+                accessibilityRole="button"
+                accessibilityLabel={tc.title}
+              >
+                <View style={styles.resolverMeta}>
+                  <Text style={TYPOGRAPHY.bodyStrong}>{tc.title}</Text>
+                  <Text style={TYPOGRAPHY.caption}>{tc.subtitle}</Text>
+                </View>
+                <AppIcon name="chevron-right" size={16} color={COLORS.inkMuted} />
+              </Pressable>
+            ))}
+          </SurfaceCard>
+        </View>
       </ScrollView>
 
       {/* Sheet 1: Thử bàn phím Android edge-to-edge + chạm nền + nút Back */}
@@ -967,6 +1797,31 @@ export function DesignSystemPreviewScreen({ onBack }: DesignSystemPreviewScreenP
           message="Hãy thử bấm nút Back phần cứng hoặc chạm vùng tối phía trên — sheet sẽ giữ nguyên cho tới khi bạn bấm 'Mở khóa & Đóng'."
         />
       </BottomSheetModal>
+
+      {/* Sheet 3: Production ConfirmationCard (Mục 10 — Phase 5 DEV Prototype) */}
+      <ConfirmationCard
+        visible={phase5CaseId !== null}
+        loading={phase5Fixture.loading}
+        inputKind={phase5Fixture.inputKind}
+        parseResult={phase5Fixture.parseResult}
+        activePots={DEV_ACTIVE_POTS}
+        saving={phase5Saving}
+        saveError={phase5SaveError}
+        onClearSaveError={() => setPhase5SaveError(null)}
+        onCancel={closePhase5Case}
+        onSave={(payload) =>
+          simulatePhase5Save(`Lưu bữa ăn (${payload.items.length} món)`)
+        }
+        onSavePot={(payload) =>
+          simulatePhase5Save(
+            `Tạo Nồi "${payload.name}" (${payload.ingredients.length} nguyên liệu)`,
+          )
+        }
+        onSaveCustomFood={async (food) => {
+          await new Promise<void>((resolve) => setTimeout(resolve, 350));
+          setPhase5Feedback(`Mô phỏng lưu món riêng (0 ghi DB): ${food.name_vi}`);
+        }}
+      />
     </View>
   );
 }
@@ -1321,5 +2176,19 @@ const styles = StyleSheet.create({
     borderWidth: BORDER_WIDTH.hairline,
     borderColor: COLORS.border,
     padding: SPACE.md,
+  },
+  phase5RowBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACE.sm,
+    minHeight: TOUCH_TARGET.min,
+    paddingVertical: SPACE.sm,
+    paddingHorizontal: SPACE.xs,
+    borderBottomWidth: BORDER_WIDTH.hairline,
+    borderBottomColor: COLORS.divider,
+  },
+  phase5RowBtnPressed: {
+    opacity: 0.72,
   },
 });
