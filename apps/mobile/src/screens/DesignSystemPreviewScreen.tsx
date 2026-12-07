@@ -11,6 +11,7 @@ import type { ParseResponse } from '../shared/schemas/parse';
 import type { PotWithIngredients } from '../lib/api';
 import { ConfirmationCard } from '../components/ConfirmationCard';
 import { PotsPreview, type PotsPreviewCase } from './PotsPreview';
+import { ProfilePreview, type ProfilePreviewCase } from './ProfilePreview';
 import {
   BORDER_WIDTH,
   calcBmi,
@@ -965,6 +966,7 @@ export function DesignSystemPreviewScreen({ onBack }: DesignSystemPreviewScreenP
   const [sampleInput, setSampleInput] = useState('');
   const [showDismissible, setShowDismissible] = useState(true);
   const [potsPreviewCase, setPotsPreviewCase] = useState<PotsPreviewCase | null>(null);
+  const [profilePreviewCase, setProfilePreviewCase] = useState<ProfilePreviewCase | null>(null);
 
   // Mục 10 — Phase 5 AI Confirmation DEV Prototype (cục bộ, 0 API/DB)
   const [phase5CaseId, setPhase5CaseId] = useState<Phase5PreviewCaseId | null>(null);
@@ -994,6 +996,10 @@ export function DesignSystemPreviewScreen({ onBack }: DesignSystemPreviewScreenP
 
   if (potsPreviewCase) {
     return <PotsPreview scenario={potsPreviewCase} onBack={() => setPotsPreviewCase(null)} />;
+  }
+
+  if (profilePreviewCase) {
+    return <ProfilePreview scenario={profilePreviewCase} onBack={() => setProfilePreviewCase(null)} />;
   }
 
   const openPhase5Case = (caseId: Phase5PreviewCaseId) => {
@@ -1770,6 +1776,12 @@ export function DesignSystemPreviewScreen({ onBack }: DesignSystemPreviewScreenP
             variant="secondary"
             onPress={() => setPotsPreviewCase('loadError')}
           />
+        </View>
+        <View style={styles.section}>
+          <Text style={TYPOGRAPHY.sectionTitle}>12. Cá nhân V2</Text>
+          <PrimaryButton label="Hồ sơ đầy đủ" variant="secondary" onPress={() => setProfilePreviewCase('complete')} />
+          <PrimaryButton label="Hồ sơ chưa có dữ liệu" variant="secondary" onPress={() => setProfilePreviewCase('missing')} />
+          <PrimaryButton label="Email dài · Nhắc bữa đang tắt" variant="secondary" onPress={() => setProfilePreviewCase('long')} />
         </View>
       </ScrollView>
 
