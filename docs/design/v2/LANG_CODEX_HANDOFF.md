@@ -1,5 +1,7 @@
 # LẠNG — Bàn giao Antigravity → Codex (Revision 3)
 
+> **Cập nhật tiến độ 07/12/2026.** Phase 6 — **CLOSED — Owner Accepted**. Chủ dự án trực tiếp kiểm thử và chấp nhận giao diện Nồi của tôi trên Samsung Galaxy S23 FE. 119/119 kiểm thử tự động đạt (36 shared, 64 mobile gồm 10 Pots V2, 19 Python). Các ca QA chưa xác nhận riêng vẫn giữ trong walkthrough. Phase 7 Cá nhân là bước tiếp theo sau checkpoint Phase 6. [Hồ sơ nghiệm thu Phase 6](PHASE_6_WALKTHROUGH.md)
+
 > **07/12/2026.** Đã tích hợp Product v1.0 M1–M7 vào UI/UX V2 ở workspace LANG. Chủ dự án đã nghiệm thu bản `ce9a760` trên Galaxy S23 FE với Known Issue LANG-KI-007 về bóc tách nguyên liệu. [Hồ sơ nghiệm thu tích hợp](M7_UI_V2_INTEGRATION_REPORT.md)
 
 > **Cập nhật tiến độ 06/12/2026.** Phase 5 — **CLOSED — Owner Accepted**. Chủ dự án đã xác nhận V01–V03 và nghiệm thu giao diện trên Samsung Galaxy S23 FE. [Hồ sơ nghiệm thu Phase 5](PHASE_5_WALKTHROUGH.md#12-nghiệm-thu-và-đóng-phase-5) ghi kết quả bản cuối. Các ghi chú lịch sử bên dưới mô tả thời điểm bàn giao.
@@ -132,7 +134,7 @@ Khi tích hợp (sau phê duyệt):
 
 ## 7. Backlog UI/UX còn lại
 
-Tiếp tục từ bản đã nghiệm thu `ce9a760` trên feature. Thứ tự còn lại là Phase 6 Nồi của tôi, Phase 7 Cá nhân, Phase 8 Tủ đồ và Phase 9 Final Visual QA & Release Readiness.
+Sau checkpoint Phase 6 trên nhánh feature, thứ tự còn lại là Phase 7 Cá nhân, Phase 8 Tủ đồ và Phase 9 Final Visual QA & Release Readiness.
 
 ### Phase 6 — Nồi của tôi (Ref 02, Visual Spec §4.4)
 Đọc PotsScreen/PotCard và các luồng thật; giữ dữ liệu/tính toán Nồi, hành động Ăn từ nồi này, Cân chín, Đã hết, tạo/chỉnh và các trạng thái thực tế có trong code. Thẻ Nồi ảnh 58–60dp, tên + phương pháp nấu, phần còn lại và kcal/phần nếu có planned_servings, thanh tiến độ 8dp + pill %, action gọn. Không bịa khẩu phần, thời gian hay nút. Dùng ảnh 5 món Nồi + fallback_pot_clay; kiểm tra danh sách dài, empty, loading, error, các modal và keyboard. Không thay đổi RPC.

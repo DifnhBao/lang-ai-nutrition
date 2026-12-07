@@ -37,6 +37,7 @@ Mức ưu tiên P1/P2/P3 là đề xuất sơ bộ để chủ dự án phân lo
 | LANG-KI-005 | AI / Dữ liệu | Xúc xích dùng giá trị AI ước tính; ứng viên thay thế không phù hợp trong ca quan sát | P2 | NEEDS VERIFICATION | Phase 4 |
 | LANG-KI-006 | Nghiệp vụ / STT | Chưa hỗ trợ transcript trực tiếp khi ghi âm | P3 | FEATURE GAP | Phase 4 |
 | LANG-KI-007 | AI / Bóc tách nguyên liệu | Bỏ sót nguyên liệu được nhắc rõ trong món đã chế biến | P2 | OPEN — Deferred Technical Improvement | Nghiệm thu M7 + UI/UX V2 |
+| LANG-KI-008 | Nghiệp vụ / Pot Portion Validation | Khẩu phần vượt lượng Nồi còn lại | P2 | OPEN — Deferred Technical Improvement | Khảo sát Phase 6 |
 
 ## 3. Chi tiết và tiêu chí xử lý riêng
 
@@ -109,6 +110,17 @@ Mức ưu tiên P1/P2/P3 là đề xuất sơ bộ để chủ dự án phân lo
 - **Hướng cải tiến:** Bảo toàn nguyên liệu được nhắc rõ, phân biệt nguyên liệu đơn với món nhiều nguyên liệu và kiểm tra ca thiếu định lượng. Bổ sung eval cho nhiều kiểu món Việt. Kiểm tra món ghép đã khớp để tránh tính trùng, và tránh tự thêm nguyên liệu hay gia vị thiếu căn cứ.
 - **Trạng thái:** **OPEN — Deferred Technical Improvement.** Chủ dự án chấp nhận bản tích hợp với hạn chế này. [Hồ sơ nghiệm thu](../M7_UI_V2_INTEGRATION_REPORT.md#nghiệm-thu-trên-samsung-galaxy-s23-fe)
 
+### LANG-KI-008 — Khẩu phần vượt lượng Nồi còn lại
+
+- **Nhóm:** Nghiệp vụ / Pot Portion Validation.
+- **Bằng chứng:** Quan sát qua mã nguồn và [báo cáo Phase 6](../PHASE_6_WALKTHROUGH.md#ma-trận-bảo-toàn-chức-năng).
+- **Hiện trạng:** Khẩu phần được chọn có thể vượt `remainingFraction`. Theo khảo sát, `calcPotPortionNutrition` và `commit_meal` hiện chưa ngăn đầy đủ trường hợp này.
+- **Ảnh hưởng:** Tỷ lệ đã ăn có thể vượt 100%, làm sai lệch việc theo dõi phần Nồi còn lại.
+- **Giới hạn bằng chứng:** Chưa có bằng chứng đây là regression do Phase 6 hoặc ca này đã được kiểm thử trực tiếp trên điện thoại.
+- **Hướng xử lý:** Xác định quy tắc nghiệp vụ cho khẩu phần vượt phần còn lại, kiểm tra dữ liệu đầu vào, xử lý thao tác đồng thời và bổ sung regression test trước khi thay đổi.
+- **Ưu tiên đề xuất:** P2.
+- **Trạng thái:** **OPEN — Deferred Technical Improvement.**
+
 ## 4. Các vấn đề đã giải thích / đã xử lý (không mở lại mặc định)
 
 | ID | Hiện tượng | Kết luận hiện tại |
@@ -171,3 +183,4 @@ Các mục thuộc UI tiếp tục được kiểm tra trong phase tương ứng
 |---|---|---|
 | 30/11/2026 | 1.0 | Khởi tạo backlog riêng từ Phase 0–4; tách 6 mục mở/hoãn/cần xác minh, 4 ghi nhận lịch sử, Device QA và công việc UI. |
 | 07/12/2026 | 1.1 | Ghi nhận LANG-KI-007 theo nghiệm thu tích hợp M7 + UI/UX V2. |
+| 07/12/2026 | 1.2 | Ghi nhận LANG-KI-008 theo khảo sát mã nguồn Phase 6. |

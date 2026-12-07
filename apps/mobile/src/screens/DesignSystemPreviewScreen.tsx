@@ -10,6 +10,7 @@ import {
 import type { ParseResponse } from '../shared/schemas/parse';
 import type { PotWithIngredients } from '../lib/api';
 import { ConfirmationCard } from '../components/ConfirmationCard';
+import { PotsPreview, type PotsPreviewCase } from './PotsPreview';
 import {
   BORDER_WIDTH,
   calcBmi,
@@ -963,6 +964,7 @@ export function DesignSystemPreviewScreen({ onBack }: DesignSystemPreviewScreenP
   const [busyLock, setBusyLock] = useState(true);
   const [sampleInput, setSampleInput] = useState('');
   const [showDismissible, setShowDismissible] = useState(true);
+  const [potsPreviewCase, setPotsPreviewCase] = useState<PotsPreviewCase | null>(null);
 
   // Mục 10 — Phase 5 AI Confirmation DEV Prototype (cục bộ, 0 API/DB)
   const [phase5CaseId, setPhase5CaseId] = useState<Phase5PreviewCaseId | null>(null);
@@ -988,6 +990,10 @@ export function DesignSystemPreviewScreen({ onBack }: DesignSystemPreviewScreenP
 
   if (!__DEV__) {
     return null;
+  }
+
+  if (potsPreviewCase) {
+    return <PotsPreview scenario={potsPreviewCase} onBack={() => setPotsPreviewCase(null)} />;
   }
 
   const openPhase5Case = (caseId: Phase5PreviewCaseId) => {
@@ -1743,6 +1749,27 @@ export function DesignSystemPreviewScreen({ onBack }: DesignSystemPreviewScreenP
               </Pressable>
             ))}
           </SurfaceCard>
+        </View>
+        <View style={styles.section}>
+          <Text style={TYPOGRAPHY.sectionTitle}>11. Nồi của tôi V2</Text>
+          <Text style={TYPOGRAPHY.caption}>
+            Dữ liệu cục bộ. Lần lưu cân chín và phần ăn đầu tiên báo lỗi mô phỏng.
+          </Text>
+          <PrimaryButton
+            label="Danh sách và thao tác với nồi"
+            variant="secondary"
+            onPress={() => setPotsPreviewCase('samples')}
+          />
+          <PrimaryButton
+            label="Hai danh sách rỗng"
+            variant="secondary"
+            onPress={() => setPotsPreviewCase('empty')}
+          />
+          <PrimaryButton
+            label="Tải lần đầu, lỗi và tải lại"
+            variant="secondary"
+            onPress={() => setPotsPreviewCase('loadError')}
+          />
         </View>
       </ScrollView>
 
