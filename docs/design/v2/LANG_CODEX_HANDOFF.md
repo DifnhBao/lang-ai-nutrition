@@ -1,8 +1,8 @@
-# LẠNG — Bàn giao Antigravity → Codex (Revision 2)
+# LẠNG — Bàn giao Antigravity → Codex (Revision 3)
 
 > **07/12/2026.** Đã tích hợp Product v1.0 M1–M7 vào UI/UX V2 ở workspace LANG. Chủ dự án đã nghiệm thu bản `ce9a760` trên Galaxy S23 FE với Known Issue LANG-KI-007 về bóc tách nguyên liệu. [Hồ sơ nghiệm thu tích hợp](M7_UI_V2_INTEGRATION_REPORT.md)
 
-> **Cập nhật tiến độ 06/12/2026.** Phase 5 — **CLOSED — Owner Accepted**. Chủ dự án đã xác nhận V01–V03 và nghiệm thu giao diện trên Samsung Galaxy S23 FE. [Hồ sơ nghiệm thu Phase 5](PHASE_5_WALKTHROUGH.md#12-nghiệm-thu-và-đóng-phase-5) ghi kết quả bản cuối. Các mốc trong Revision 2 bên dưới mô tả thời điểm bàn giao.
+> **Cập nhật tiến độ 06/12/2026.** Phase 5 — **CLOSED — Owner Accepted**. Chủ dự án đã xác nhận V01–V03 và nghiệm thu giao diện trên Samsung Galaxy S23 FE. [Hồ sơ nghiệm thu Phase 5](PHASE_5_WALKTHROUGH.md#12-nghiệm-thu-và-đóng-phase-5) ghi kết quả bản cuối. Các ghi chú lịch sử bên dưới mô tả thời điểm bàn giao.
 
 **Ngày lập/cập nhật:** 07/12/2026 | **Phạm vi:** hoàn thiện UI/UX Redesign V2, sau đó tích hợp với baseline kỹ thuật v1 đã hoàn thành.
 **Repository:** https://github.com/DifnhBao/lang-ai-nutrition.git
@@ -15,47 +15,12 @@ Mục tiêu cuối cùng: một bản LẠNG hoàn chỉnh vừa giữ toàn b�
 
 ## 2. Workspace, Git và an toàn dữ liệu
 
-| Workspace Windows | Nhánh | Vai trò |
-|---|---|---|
-| D:\code\AI\LANG | feature/ui-ux-redesign-v2 | Workspace local chính để Codex tiếp tục UI/UX |
-| D:\code\AI\LANG-main | main | Baseline kỹ thuật v1; chỉ đọc để đối chiếu, không sửa |
+- **Workspace duy nhất:** `D:\code\AI\LANG` trên `feature/ui-ux-redesign-v2`. Worktree `LANG-main` đã được gỡ bằng Git sau khi checkpoint được đẩy lên GitHub và dữ liệu cục bộ được xác minh.
+- **Checkpoint đã nghiệm thu:** merge `ce9a760` với hai parent `02ac1f4` (UI Phase 5) và `d084fc2` (kỹ thuật M7). Hồ sơ đóng nghiệm thu được push tại `2105e3d`, tiếp theo là commit ghi kết quả gỡ worktree.
+- **Baseline kỹ thuật:** dùng Git ref `main` để đọc và so sánh. `main` và tag `v1.0.0` trỏ `d084fc2`. Hai refs local `backup/lang-ui-phase5` và `backup/lang-main-m7` giữ hai parent. Các refs và lịch sử nằm trong `LANG/.git`.
+- **Dữ liệu local:** hai file `.env` và liên kết Supabase đã có tại LANG. Media eval đã được bảo toàn ở `tools/eval/pulled_media/`. Bản sao lưu riêng nằm trong `%LOCALAPPDATA%\LANG\backups\2026-12-07-ce9a760`. [Chi tiết xác minh](M7_UI_V2_INTEGRATION_REPORT.md#workspace-và-điều-kiện-bàn-giao)
 
-Hai thư mục là Git Worktree của cùng repository theo thiết lập trước đây. Chúng có working tree riêng nhưng chia sẻ Git refs/history. Không xóa thư mục, không clone đè, không checkout main trong LANG, không ép checkout một nhánh đang được worktree khác sử dụng. Không reset, clean, restore, stash, rebase, force-push hoặc ghi đè thay đổi người dùng. Không tự merge/cherry-pick/commit/push nếu chưa được chủ dự án cho phép. Khi chạy trên Codex cloud, đường dẫn Windows không tồn tại; phải dùng đúng repo/branch và chỉ bắt đầu khi Phase 5 đã được lưu đầy đủ từ local.
-
-### Snapshot GitHub kiểm tra ngày 06/12/2026
-
-- `main`: `d084fc2b268b807f69e8e54fdad259b99393bcbe` — feat(m7): complete step 7B eval pipeline, v1 benchmark summary, and README.
-- `feature/ui-ux-redesign-v2`: `8ede3af5bf1548b0d80de9fbb19954268819f37e` — feat(mobile): complete Phase 2D.2 extended illustration integration (checkpoint theo lịch sử làm việc).
-- Merge base: `ac860bd938af4eb9d1d2e716f343eeafcd336486` — M5.
-- Feature có 2 commit riêng và thiếu 4 commit main tính từ merge base. Không phải bằng chứng commit nhầm.
-- Main sau M5: `25079b9` M6.6A Pantry RPC/receipt parse/eval; `d186d89` M6.6B receipt OCR UI/PantryScreen/18 thực phẩm; `d95d87b` M7.7A SQLite outbox/reminders/opt-in eval; `d084fc2` M7.7B eval/benchmark/README.
-- GitHub không có `docs/design/v2/PHASE_5_WALKTHROUGH.md` trên feature tại thời điểm kiểm tra (404); danh sách thư mục design/v2 cũng không có file này. Vì vậy KHÔNG giả định Phase 5 đã push. Thành quả Phase 5 có thể đang là tracked/untracked changes trong LANG local. Không dùng remote để ghi đè local.
-- Liên kết so sánh: https://github.com/DifnhBao/lang-ai-nutrition/compare/main...feature/ui-ux-redesign-v2
-- Main README: https://github.com/DifnhBao/lang-ai-nutrition/blob/main/README.md
-- Roadmap kỹ thuật: https://github.com/DifnhBao/lang-ai-nutrition/blob/main/docs/ROADMAP.md
-
-### Kiểm tra lần đầu (chỉ đọc, có thể fetch để cập nhật remote-tracking refs)
-
-```powershell
-Set-Location D:\code\AI\LANG
-Get-Location
-git rev-parse --show-toplevel
-git remote -v
-git branch --show-current
-git status --short --branch
-git worktree list
-git log -5 --oneline
-git diff --stat
-git diff --cached --stat
-git ls-files --others --exclude-standard
-git -C D:\code\AI\LANG-main status --short --branch
-git -C D:\code\AI\LANG-main log -3 --oneline
-git fetch origin
-git rev-list --left-right --count origin/main...origin/feature/ui-ux-redesign-v2
-git log --left-right --oneline origin/main...origin/feature/ui-ux-redesign-v2
-```
-
-Đối chiếu đủ 8 file Phase 5 liệt kê ở mục 5, cả tracked lẫn untracked. Kiểm tra V01–V03 đã được thực hiện hay chưa; prompt tinh chỉnh đã soạn nhưng chưa có bằng chứng chạy xong. Nếu đã có thay đổi, tiếp quản và bảo toàn; không áp lại một cách máy móc. Nếu thiếu các file Phase 5, dừng sửa code và báo cáo phương án khôi phục từ local/backup; không dựng lại ngay từ checkpoint remote. Không in giá trị `.env`, token, key, dữ liệu cá nhân hoặc upload lên GitHub.
+Kiểm tra nhánh, HEAD, `git status --short --branch` và `git worktree list` trước khi sửa. Dùng `git show main:<đường-dẫn>` để đối chiếu baseline kỹ thuật. Giữ các quyết định an toàn theo AGENTS.md và quyền chủ dự án cấp ở từng phiên.
 
 ## 3. Bối cảnh sản phẩm và khóa kỹ thuật
 
@@ -120,6 +85,8 @@ Dùng BottomSheetModal V2, React.memo có chọn lọc, stable image source, fad
 
 ## 5. Phase 5 — Hồ sơ lịch sử của giai đoạn tiếp quản
 
+Phần này lưu các bước đã giao trước nghiệm thu. Kết quả cuối đã được xác nhận tại checkpoint `02ac1f4`. [Hồ sơ Phase 5](PHASE_5_WALKTHROUGH.md#12-nghiệm-thu-và-đóng-phase-5)
+
 ### Các file Antigravity đã báo cáo triển khai (kiểm tra local)
 
 - Sửa `apps/mobile/src/components/ConfirmationCard.tsx`, `apps/mobile/src/screens/HomeScreen.tsx`, `apps/mobile/src/screens/DesignSystemPreviewScreen.tsx`.
@@ -146,7 +113,9 @@ Dùng BottomSheetModal V2, React.memo có chọn lọc, stable image source, fad
 
 Sau chỉnh: chạy test mục 8, cập nhật PHASE_5_WALKTHROUGH.md đúng bằng chứng, trình báo cáo ngắn và hướng dẫn retest chỉ V01–V03 + regression liên quan. Dừng ở `Final Refinement Complete, Pending Owner Final Acceptance`. Không tự đóng Phase 5, commit, push hay bắt đầu tích hợp khi chưa được xác nhận. Nếu V01–V03 đã hoàn thành, không sửa lại, chỉ xác minh và trình retest/closure.
 
-## 6. Hồ sơ phương án hợp nhất kỹ thuật và UI/UX (đề xuất, chưa cấp quyền merge)
+## 6. Hồ sơ phương án hợp nhất kỹ thuật và UI/UX
+
+Phương án dưới đây thuộc thời điểm bàn giao. Kết quả đã thực hiện và xác nhận nằm tại merge `ce9a760`. [Hồ sơ tích hợp](M7_UI_V2_INTEGRATION_REPORT.md)
 
 Nên tích hợp baseline main M7 **sau khi Phase 5 được nghiệm thu và tạo checkpoint, trước khi triển khai Pots/Profile/Pantry**. Vì main đã hoàn thành, không còn lợi ích khi tiếp tục xây toàn bộ UI trên baseline M5 rồi xử lý xung đột dồn cuối. Đặc biệt Phase 8 không còn chỉ là readiness: M6 đã có PantryScreen và receipt flow thật.
 
@@ -186,10 +155,10 @@ So sánh với 3 mockup và Visual Spec, kiểm thử mọi luồng thật còn 
 - Từ root: `npm run sync:check`, `npm run typecheck`, `npm run test:shared`. Chạy các mobile test thực tế: designSystemV2, illustrationSystem, homeRedesign, voiceRecordingV2, bottomSheetMotion, confirmationV2 (`apps/mobile/tests/*.test.mjs` theo runner dự án); sau hợp nhất thêm toàn bộ test mới M6/M7. Không dùng lệnh sync ghi file tùy tiện khi sync:check lỗi; xác định nguyên nhân trước.
 - Từ apps/mobile: `npx expo export --platform android --clear` (kiểm tra output/exit status, đủ asset; output không commit). Không chạy deploy/backend.
 - So sánh SHA-256 của 58 nguồn và 82 runtime trước/sau. Kiểm tra git status/diff, bảo toàn mọi thay đổi ngoài phạm vi. Báo cáo lệnh, số test, lỗi và giới hạn trung thực, không skip test.
-- Chạy dev client ở đúng thư mục `D:\code\AI\LANG\apps\mobile`: `npx expo start --dev-client --clear`. Dừng Metro của LANG-main trước hoặc dùng cổng riêng và kết nối đúng bundler. Chưa cần build APK nếu native config tương thích. Nếu Supabase chưa cấu hình, kiểm tra `.env` và Expo env loading, không sửa code nghiệp vụ. Hai workspace dùng chung Supabase nếu cùng URL: tránh ghi test vào DB thật nếu chưa được chủ dự án cho phép.
+- Chạy dev client ở đúng thư mục `D:\code\AI\LANG\apps\mobile`: `npx expo start --dev-client --clear`. Kết nối dev client với đúng bundler. Dùng APK hiện có nếu native config tương thích. Kiểm tra sự hiện diện của `.env` và cách Expo nạp cấu hình khi cần. Dùng fixture hoặc môi trường thử được chủ dự án cho phép.
 - QA local Prototype: Cá nhân → Kiểm tra kết nối → Prototype UI V2 → Mục 10 (Confirmation); Mục 9 là Phase 2D.2. Dùng fixture không API/DB. S23 FE là thiết bị nghiệm thu chính, chủ dự án trực tiếp xác nhận.
 
-## 9. Báo cáo đầu tiên Codex cần trả
+## 9. Báo cáo của lượt bàn giao đầu tiên (lịch sử)
 
 Sau khi xác minh local và thực hiện đúng phần V01–V03 còn thiếu, trả ngắn gọn:
 1. Workspace/branch/HEAD, status local, refs remote; Phase 5 có được bảo toàn không, V01–V03 trước/sau.
@@ -236,7 +205,7 @@ Theo báo cáo cuối M7 trong transcript (khoảng dòng 6540–6588): `sync:ch
 
 Benchmark v1 lịch sử: 54 truy vấn trên 98 thực phẩm; trgm_only Top-1 96,3%, Recall@3 96,3%; hybrid Top-1 94,4%, Recall@3 98,2%, không kết quả rỗng; cả hai MRR 0,9630. Bộ parse text 8 mẫu: Intent/State Acc 100%, Item F1 0,8780, Gram MAE 4,95%. Chỉ 1 mẫu ảnh nhãn thật; bộ audio/label/receipt có fixture khung nhưng chưa đủ media cục bộ. Telemetry 76 lượt gọi AI, 11 bữa ghi, 10/11 không cần sửa (8/9 riêng bữa AI). Không suy rộng các chỉ số thành độ chính xác toàn hệ thống; không chạy lại benchmark tốn API chỉ để đóng UI phase. Đọc README và `tools/eval/reports/v1_summary.md` trên main để lấy số liệu chuẩn khi cần. Tag `v1.0.0` được nhắc là đã chốt trong lịch sử, nhưng cần xác minh ref/tag thực tế, không tạo lại hoặc ghi đè tag.
 
-### 10.5 Tình trạng trước phiên Codex đầu tiên
+### 10.5 Tình trạng trước phiên Codex đầu tiên (lịch sử)
 
 Chủ dự án xác nhận chưa chạy prompt Codex và chưa thực hiện thao tác mới sau khi nhận hồ sơ bàn giao. Kiểm tra trạng thái local thay vì giả định V01–V03 đã xong. Project Codex local `LANG_UI` trỏ tới `D:\code\AI\LANG`, không cần thêm LANG-main. Có thể đối chiếu main bằng Git refs; nếu quyền đọc worktree bên kia bị hạn chế, dùng `git show`/`git diff` từ LANG hoặc báo giới hạn, không mở rộng quyền ghi.
 

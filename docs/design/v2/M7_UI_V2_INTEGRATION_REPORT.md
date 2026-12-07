@@ -99,6 +99,11 @@ Kết quả của phiên điều tra được ghi riêng với 109/109 test củ
 
 ## Workspace và điều kiện bàn giao
 
-`D:\code\AI\LANG-main` được kiểm kê chỉ đọc. Ngoài file được Git quản lý, có `apps/mobile/.env`, `tools/.env`, `tools/eval/pulled_media/` (1 tệp), `apps/mobile/.expo/`, các thư mục node_modules, Python __pycache__ và `supabase/.temp/` (gồm `cli-latest` và `linked-project.json`). Kiểm kê theo tên và đường dẫn. Các cấu hình, cache và media vẫn ở worktree kỹ thuật.
+**Single Workspace Consolidation Complete — Ready for Phase 6.** `D:\code\AI\LANG` là worktree duy nhất. Checkpoint `ce9a760` và commit nghiệm thu `2105e3d` đã được xác minh trên GitHub trước khi gỡ `LANG-main`. `main` và tag `v1.0.0` trỏ `d084fc2`. Hai backup refs local giữ nguyên SHA ban đầu.
 
-Main và tag `v1.0.0` trỏ `d084fc2`. Sau nghiệm thu, feature được đưa lên GitHub trước bước gỡ worktree kỹ thuật. Tình trạng workspace sau khi thực hiện được ghi tại hồ sơ bàn giao. [Trạng thái workspace](LANG_CODEX_HANDOFF.md#2-workspace-git-và-an-toàn-dữ-liệu)
+- Kiểm kê 136 tệp tracked của LANG-main và toàn bộ nhóm untracked/ignored. Working tree kỹ thuật sạch trước khi gỡ. Hai file `.env` và `supabase/.temp/linked-project.json` trùng byte với LANG. Metadata thiết bị Expo khác nhau nên giữ bản hoạt động của LANG và lưu cả hai bản. Một ảnh eval đã được sao chép vào `tools/eval/pulled_media/` trong LANG và đối chiếu SHA-256. Các dependency, cache và trạng thái CLI có thể tái tạo được kiểm kê tại chỗ.
+- Bản sao lưu ở `%LOCALAPPDATA%\LANG\backups\2026-12-07-ce9a760`, ngoài hai worktree và ngoài Git. Manifest nội bộ xác minh các bản sao và ảnh eval. Quyền truy cập thư mục sao lưu giới hạn cho chủ tài khoản, SYSTEM và Administrators.
+- LANG dùng cấu hình mobile và Supabase cục bộ, dependencies npm và Python venv của chính nó. Kiểm tra Expo config đạt. Sau khi gỡ, chạy lại `pip check`, đồng bộ contracts, TypeScript, Deno frozen và 109 test hiện hữu. Tất cả đạt. Metadata Git dùng chung ở `LANG/.git`. Junction dependency do npm tạo trong từng workspace trỏ về chính workspace đó.
+- Lượt gỡ đầu gặp giới hạn đường dẫn Windows và bỏ đăng ký worktree trước khi dọn hết tệp. Đã kiểm kê phần dư, khôi phục đăng ký cùng các tệp tracked bị dọn dở, kiểm tra sạch và gỡ thành công bằng `git -c core.longpaths=true worktree remove`. Cả thư mục cũ và đăng ký Git đã được gỡ.
+
+Công việc còn lại theo trình tự Phase 6 Nồi của tôi, Phase 7 Cá nhân, Phase 8 Tủ đồ và Phase 9 Final Visual QA. [Bàn giao](LANG_CODEX_HANDOFF.md#7-backlog-uiux-còn-lại)
