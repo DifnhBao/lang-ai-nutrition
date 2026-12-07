@@ -236,6 +236,17 @@ function sanitizeDraftRaw(raw: unknown): unknown {
     }
   }
 
+  if (typeof obj.store_detected === 'string') {
+    const normalizedStore = obj.store_detected.trim().toLowerCase();
+    if (normalizedStore === 'bhx' || normalizedStore === 'maxidi' || normalizedStore === 'other') {
+      obj.store_detected = normalizedStore;
+    } else {
+      delete obj.store_detected;
+    }
+  } else if (obj.store_detected !== undefined) {
+    delete obj.store_detected;
+  }
+
   if (typeof obj.planned_servings === 'number' && obj.planned_servings <= 0) {
     delete obj.planned_servings;
   }
@@ -447,22 +458,6 @@ export class GeminiProvider implements LlmProvider {
     input: ParseRequest['input'],
     ctx: PromptContext,
   ): Promise<LlmParseResult> {
-    // Hóa đơn dùng thẳng LLM_MODEL_HARD theo ARCHITECTURE.md §5
-    if (ctx.hint === 'receipt') {
-      const hardAttempt = await this.callGenerate(this.cfg.modelHard, input, ctx);
-      if (!hardAttempt.draft) {
-        throw new Error(hardAttempt.parseError ?? 'Gemini hard model failed to parse receipt');
-      }
-      return {
-        draft: hardAttempt.draft,
-        model: this.cfg.modelHard,
-        escalated: true,
-        promptTokens: hardAttempt.promptTokens,
-        outputTokens: hardAttempt.outputTokens,
-        latencyMs: hardAttempt.latencyMs,
-      };
-    }
-
     let totalLatencyMs = 0;
     let totalPromptTokens = 0;
     let totalOutputTokens = 0;
@@ -480,6 +475,72 @@ export class GeminiProvider implements LlmProvider {
         hasOutputTokens = true;
       }
     };
+
+    // Hóa đơn / tem cân (hint = 'receipt') ưu tiên gọi thẳng LLM_MODEL_HARD (escalated = true) theo ARCHITECTURE.md §5.
+    // Nếu LLM_MODEL_HARD gặp lỗi tạm thời HTTP 503/429/5xx từ phía Google: thử lại 1 lần sau 800ms,
+    // và nếu vẫn unavailable mới dự phòng sang LLM_MODEL_DEFAULT để không làm gián đoạn trải nghiệm tại siêu thị.
+    if (ctx.hint === 'receipt') {
+      const hardModel = this.cfg.modelHard || this.cfg.modelDefault;
+      const isTransientErr = (err: unknown): boolean => {
+        const msg = err instanceof Error ? err.message : String(err);
+        return /HTTP (429|500|502|503|504)\b/.test(msg);
+      };
+
+      let hardErr: Error | null = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const hardAttempt = await this.callGenerate(hardModel, input, ctx);
+          addUsage(hardAttempt);
+          if (hardAttempt.draft) {
+            return {
+              draft: hardAttempt.draft,
+              model: hardModel,
+              escalated: true,
+              promptTokens: hasPromptTokens ? totalPromptTokens : undefined,
+              outputTokens: hasOutputTokens ? totalOutputTokens : undefined,
+              latencyMs: totalLatencyMs,
+            };
+          }
+          hardErr = new Error(hardAttempt.parseError ?? 'Gemini hard model failed to parse receipt');
+          break;
+        } catch (err) {
+          hardErr = err instanceof Error ? err : new Error(String(err));
+          if (attempt === 0 && isTransientErr(err)) {
+            await new Promise((resolve) => setTimeout(resolve, 800));
+            continue;
+          }
+          break;
+        }
+      }
+
+      if (
+        hardErr &&
+        isTransientErr(hardErr) &&
+        this.cfg.modelDefault &&
+        this.cfg.modelDefault !== hardModel
+      ) {
+        console.warn(
+          `[gemini] Receipt hard model (${hardModel}) unavailable, falling back to ${this.cfg.modelDefault}: ${hardErr.message}`,
+        );
+        const fallbackAttempt = await this.callGenerate(this.cfg.modelDefault, input, ctx);
+        addUsage(fallbackAttempt);
+        if (fallbackAttempt.draft) {
+          return {
+            draft: fallbackAttempt.draft,
+            model: this.cfg.modelDefault,
+            escalated: true,
+            promptTokens: hasPromptTokens ? totalPromptTokens : undefined,
+            outputTokens: hasOutputTokens ? totalOutputTokens : undefined,
+            latencyMs: totalLatencyMs,
+          };
+        }
+        throw new Error(
+          fallbackAttempt.parseError ?? hardErr.message,
+        );
+      }
+
+      throw hardErr ?? new Error('Gemini hard model failed to parse receipt');
+    }
 
     let firstAttempt: SingleGenerateAttempt | null = null;
     let firstNetworkError: Error | null = null;

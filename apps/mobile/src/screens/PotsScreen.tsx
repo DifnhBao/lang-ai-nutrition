@@ -25,6 +25,7 @@ import {
 } from '../components/PotPortionPicker';
 
 interface PotsScreenProps {
+  onModalChange: (open: boolean) => void;
   userId: string;
   refreshTick: number;
   initialToast?: string | null;
@@ -34,6 +35,7 @@ interface PotsScreenProps {
 }
 
 export function PotsScreen({
+  onModalChange,
   userId,
   refreshTick,
   initialToast = null,
@@ -54,6 +56,12 @@ export function PotsScreen({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusToast, setStatusToast] = useState<string | null>(null);
   const keyboardHeight = useKeyboardHeight();
+  const modalOpen = selectedPot !== null;
+  useEffect(() => {
+    onModalChange(modalOpen);
+    return () => onModalChange(false);
+  }, [modalOpen, onModalChange]);
+
 
   useEffect(() => {
     if (initialToast) {

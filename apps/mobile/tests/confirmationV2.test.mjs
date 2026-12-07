@@ -12,6 +12,7 @@ import {
   computeExpandAllButtonState,
   evaluateConfirmationSubmitAction,
   formatFoodSourceLabel,
+  getPantryHint,
   formatPotFractionCompact,
   resolveConfirmationItemIllustration,
   resolveConfirmationSessionUpdate,
@@ -627,4 +628,14 @@ test('Busy lock, synchronous duplicate submit guard, and session snapshot/reset 
     }),
     'apply_parse',
   );
+});
+
+test('candidate changes distinguish the selected pantry food from other pantry suggestions', () => {
+  const row = { potId: null, isOilSuggestion: false, selectedFoodId: 'a',
+    candidates: [{ food_id: 'a', in_pantry: true }, { food_id: 'b', in_pantry: false }] };
+  assert.equal(getPantryHint(row), 'Trong Tủ đồ');
+  assert.equal(getPantryHint({ ...row, selectedFoodId: 'b' }), 'Có gợi ý trong Tủ đồ');
+  assert.equal(getPantryHint({ ...row, candidates: [] }), null);
+  assert.equal(getPantryHint({ ...row, potId: 'pot' }), null);
+  assert.equal(getPantryHint({ ...row, isOilSuggestion: true }), null);
 });

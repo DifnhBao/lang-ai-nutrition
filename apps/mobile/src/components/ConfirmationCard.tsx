@@ -89,8 +89,14 @@ export interface ConfirmationCardProps {
     wasEdited: boolean;
   }) => void;
   onSavePot?: (payload: SavePotSubmitPayload) => void;
+  onSubmitEval?: (
+    expected: Record<string, unknown>,
+    meta: { wasEdited: boolean },
+  ) => Promise<void>;
   onSaveCustomFood?: (food: CommitCustomFoodInput) => Promise<void>;
 }
+
+const EMPTY_ACTIVE_POTS: ReadonlyArray<PotWithIngredients> = [];
 
 /**
  * AI Confirmation Sheet chuẩn V2 (Reference 01 — màn hình thứ 3, Phase 5):
@@ -104,7 +110,7 @@ export function ConfirmationCard({
   loading = false,
   inputKind = 'text',
   parseResult,
-  activePots = [],
+  activePots = EMPTY_ACTIVE_POTS,
   saving,
   saveError = null,
   onClearSaveError,
@@ -113,6 +119,7 @@ export function ConfirmationCard({
   onSave,
   onSavePot,
   onSaveCustomFood,
+  onSubmitEval,
 }: ConfirmationCardProps) {
   const [displayParse, setDisplayParse] = useState<ParseResponse | null>(parseResult);
   const [displaySkeleton, setDisplaySkeleton] = useState<boolean>(loading && !parseResult);
@@ -137,6 +144,10 @@ export function ConfirmationCard({
   const pulseAnim = useRef(new Animated.Value(0.5)).current;
 
   // Guard đồng bộ chống double-submit trước khi React kịp cập nhật prop `saving`
+  const [evalStatus, setEvalStatus] = useState<'idle' | 'submitting' | 'sent'>('idle');
+  const [evalError, setEvalError] = useState<string | null>(null);
+
+  const evalBusyRef = useRef(false);
   const submitGuardRef = useRef(false);
   const prevSavingRef = useRef(saving);
   const lastAppliedParseRef = useRef<ParseResponse | null>(null);
@@ -209,6 +220,8 @@ export function ConfirmationCard({
     });
 
     if (decision === 'apply_parse' && parseResult) {
+      setEvalStatus('idle');
+      setEvalError(null);
       lastAppliedParseRef.current = parseResult;
       const built = buildEditableItemsFromParse(
         parseResult.items,
@@ -488,7 +501,46 @@ export function ConfirmationCard({
     [onSaveCustomFood, savingCustomDish, saving, clearErrorsOnEdit],
   );
 
+  const handleSubmitEvalPress = async () => {
+    if (!onSubmitEval || !parseResult || evalStatus !== 'idle' || evalBusyRef.current || saving || submitGuardRef.current) return;
+    evalBusyRef.current = true;
+    setEvalError(null);
+    setEvalStatus('submitting');
+    try {
+      const parsedServings =
+        plannedServingsText.trim() !== ''
+          ? Number(plannedServingsText.replace(',', '.'))
+          : null;
+      const expected: Record<string, unknown> = isCookMode
+        ? {
+            intent: parseResult.intent,
+            pot_name: potName.trim() || parseResult.pot_name || null,
+            cooking_method: parseResult.cooking_method ?? null,
+            planned_servings:
+              parsedServings !== null && Number.isFinite(parsedServings) && parsedServings > 0
+                ? parsedServings
+                : null,
+            ingredients: toCommitPotIngredients(items),
+            was_edited: wasEdited,
+          }
+        : {
+            intent: parseResult.intent,
+            transcript: parseResult.transcript ?? null,
+            items: toCommitMealItems(items),
+            was_edited: wasEdited,
+          };
+      await onSubmitEval(expected, { wasEdited });
+      setEvalStatus('sent');
+    } catch (err) {
+      setEvalStatus('idle');
+      setEvalError(err instanceof Error ? err.message : 'Không gửi được mẫu eval.');
+    } finally {
+      evalBusyRef.current = false;
+    }
+  };
+
   const handleSavePress = useCallback(() => {
+    if (evalBusyRef.current) return;
     const gate = evaluateConfirmationSubmitAction({
       saving,
       syncLocked: submitGuardRef.current,
@@ -604,7 +656,7 @@ export function ConfirmationCard({
 
   const question = displayParse?.questions?.[0];
   const activeError = validationErr ?? saveError ?? null;
-  const primaryDisabled = saving || items.length === 0;
+  const primaryDisabled = saving || evalStatus === 'submitting' || items.length === 0;
 
   const footerNode = useMemo(() => {
     if (isSkeleton) return null;
@@ -625,7 +677,7 @@ export function ConfirmationCard({
           size="lg"
           pill
           loading={saving}
-          disabled={items.length === 0}
+          disabled={primaryDisabled}
           leftAdornment={
             <AppIcon
               name="check"
@@ -673,10 +725,10 @@ export function ConfirmationCard({
   return (
     <BottomSheetModal
       visible={visible}
-      onClose={onCancel}
+      onClose={() => { if (!evalBusyRef.current) onCancel(); }}
       onDismissed={handleSheetDismissed}
-      busy={saving}
-      dismissable={!saving}
+      busy={saving || evalStatus === 'submitting'}
+      dismissable={!saving && evalStatus !== 'submitting'}
       title={headerCopy.title}
       subtitle={headerCopy.subtitle}
       headerLeft={headerLeft}
@@ -970,6 +1022,41 @@ export function ConfirmationCard({
               );
             })
           )}
+          {/* Nút opt-in "Đưa vào bộ eval" (tuyệt đối không tự gửi media) */}
+          {onSubmitEval && visible && parseResult && items.length > 0 ? (
+            <View style={styles.evalWrap}>
+              <Pressable
+                style={({ pressed }) => [
+                  styles.evalBtn,
+                  evalStatus === 'sent' && styles.evalBtnSent,
+                  pressed && evalStatus === 'idle' && styles.evalBtnPressed,
+                ]}
+                accessibilityRole="button"
+                disabled={evalStatus !== 'idle' || saving}
+                onPress={() => void handleSubmitEvalPress()}
+              >
+                {evalStatus === 'submitting' ? (
+                  <ActivityIndicator size="small" color={COLORS.inkSecondary} />
+                ) : (
+                  <Text
+                    style={[
+                      styles.evalBtnText,
+                      evalStatus === 'sent' && styles.evalBtnTextSent,
+                    ]}
+                  >
+                    {evalStatus === 'sent'
+                      ? '✓ Đã gửi vào bộ eval'
+                      : 'Đưa vào bộ eval'}
+                  </Text>
+                )}
+              </Pressable>
+              {evalError ? (
+                <Text style={styles.evalErrText} numberOfLines={2}>
+                  {evalError}
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
         </ScrollView>
       )}
     </BottomSheetModal>
@@ -977,6 +1064,43 @@ export function ConfirmationCard({
 }
 
 const styles = StyleSheet.create({
+  evalWrap: {
+    gap: 4,
+    alignItems: 'center',
+  },
+  evalBtn: {
+    minHeight: 36,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong,
+    backgroundColor: COLORS.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  evalBtnSent: {
+    backgroundColor: COLORS.brandSoft,
+    borderColor: COLORS.brandBorder,
+  },
+  evalBtnPressed: {
+    opacity: 0.78,
+  },
+  evalBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.inkSecondary,
+  },
+  evalBtnTextSent: {
+    color: COLORS.brandDark,
+  },
+  evalErrText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: COLORS.danger,
+    textAlign: 'center',
+  },
+
   sheetBody: {
     flexShrink: 1,
     gap: 0,

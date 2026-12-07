@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -68,8 +69,29 @@ test('foods_v1.csv: all 80 rows resolve identically via source_ref and via name+
   const idxState = headers.indexOf('state');
   const idxRef = headers.indexOf('source_ref');
 
-  const dataRows = lines.slice(1);
+  const allRows = lines.slice(1);
+  assert.equal(allRows.length, 98);
+  const dataRows = allRows.filter((line) => Object.hasOwn(SOURCE_REF_ASSET_MAP, line.split(',')[idxRef]));
   assert.equal(dataRows.length, 80);
+
+  // Two audited alias updates in M6. Restore only those exact values before
+  // comparing every field of the original 80 rows with the Phase 5 checkpoint.
+  const originalRows = dataRows.map((line) => {
+    const columns = line.split(',');
+    if (columns[idxRef] === 'VN-V01') {
+      assert.equal(columns[17], 'rau muống|rau muống cọng|rau muống hạt');
+      columns[17] = 'rau muống|rau muống cọng';
+      assert.equal(columns[18], 'RAU MUONG|RAU MUONG CONG|RAU MUONG HAT');
+      columns[18] = 'RAU MUONG';
+    }
+    if (columns[idxRef] === 'VN-V02') {
+      assert.equal(columns[18], 'CAI THIA|CAI CHIP|CAI THIA XANH');
+      columns[18] = 'CAI THIA|CAI CHIP';
+    }
+    return columns.join(',');
+  });
+  const digest = createHash('sha256').update([lines[0], ...originalRows.sort()].join('\n')).digest('hex');
+  assert.equal(digest, '9ba64cd291d935d512369e5f47176dd45bb29032bc759b31ef8c6cb59837bf02');
 
   const seenRefs = new Set();
   let exactCnt = 0;
@@ -121,6 +143,47 @@ test('foods_v1.csv: all 80 rows resolve identically via source_ref and via name+
   assert.equal(exactCnt, 40);
   assert.equal(reprCnt, 33);
   assert.equal(fbCnt, 7);
+});
+
+test('M6 produce rows retain their identities and resolve to the produce category with or without a source ref', () => {
+  const produce = new Map([
+    ['FDC-169248', 'Xà lách'],
+    ['FDC-169260', 'Đậu bắp'],
+    ['VN-V06', 'Khổ qua'],
+    ['VN-V07', 'Bầu'],
+    ['VN-V08', 'Bí đao'],
+    ['VN-V09', 'Bí đỏ'],
+    ['FDC-170005', 'Hành lá'],
+    ['FDC-169997', 'Ngò rí'],
+    ['VN-V10', 'Ngò gai'],
+    ['FDC-170393', 'Cà rốt'],
+    ['FDC-170026', 'Khoai tây'],
+    ['FDC-170497', 'Su su'],
+    ['VN-V11', 'Mướp hương'],
+    ['FDC-169961', 'Đậu que'],
+    ['FDC-169960', 'Giá đỗ'],
+    ['FDC-168436', 'Nấm kim châm'],
+    ['FDC-168155', 'Chanh tươi'],
+    ['FDC-170000', 'Hành tây'],
+  ]);
+  const [header, ...rows] = fs.readFileSync(path.join(REPO_ROOT, 'tools/data/foods_v1.csv'), 'utf8').trim().split(/\r?\n/);
+  const refIndex = header.split(',').indexOf('source_ref');
+  for (const row of rows) {
+    const cols = row.split(',');
+    const sourceRef = cols[refIndex];
+    if (Object.hasOwn(SOURCE_REF_ASSET_MAP, sourceRef)) continue;
+    const [name, kind, state] = cols;
+    assert.equal(produce.get(sourceRef), name);
+    assert.equal(state, 'raw');
+    produce.delete(sourceRef);
+    for (const ref of [sourceRef, undefined]) {
+      const result = resolveFoodIllustration({ name, kind, state, sourceRef: ref });
+      assert.ok(AVAILABLE_ILLUSTRATION_IDS.has(result.assetId));
+      assert.equal(result.assetId, 'fallback_veg_basket', name);
+      assert.equal(result.matchLevel, 'fallback');
+    }
+  }
+  assert.equal(produce.size, 0);
 });
 
 test('Raw vs Cooked integrity (D11): strict visual separation across poultry, pork, beef, eggs, rice, greens, shrimp, fish, tofu', () => {

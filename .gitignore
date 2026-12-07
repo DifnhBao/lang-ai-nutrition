@@ -55,3 +55,6 @@ tools/eval/images/*.jpeg
 tools/eval/images/*.png
 tools/eval/images/*.webp
 tools/eval/images/*.heic
+
+# Eval media kéo về từ private bucket eval-media (tuyệt đối không đẩy lên git)
+tools/eval/pulled_media/

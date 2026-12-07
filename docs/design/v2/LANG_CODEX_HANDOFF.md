@@ -1,5 +1,7 @@
 # LẠNG — Bàn giao Antigravity → Codex (Revision 2)
 
+> **07/12/2026.** Đã tích hợp Product v1.0 M1–M7 vào UI/UX V2 ở workspace LANG. Bản tích hợp đang chờ chủ dự án nghiệm thu trên Galaxy S23 FE. [Kết quả kiểm chứng và checklist thiết bị](M7_UI_V2_INTEGRATION_REPORT.md)
+
 > **Cập nhật tiến độ 06/12/2026.** Phase 5 — **CLOSED — Owner Accepted**. Chủ dự án đã xác nhận V01–V03 và nghiệm thu giao diện trên Samsung Galaxy S23 FE. [Hồ sơ nghiệm thu Phase 5](PHASE_5_WALKTHROUGH.md#12-nghiệm-thu-và-đóng-phase-5) ghi kết quả bản cuối. Các mốc trong Revision 2 bên dưới mô tả thời điểm bàn giao.
 
 **Ngày lập/cập nhật:** 06/12/2026 | **Phạm vi:** hoàn thiện UI/UX Redesign V2, sau đó tích hợp với baseline kỹ thuật v1 đã hoàn thành.

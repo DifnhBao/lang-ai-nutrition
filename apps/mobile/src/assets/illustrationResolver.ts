@@ -604,6 +604,27 @@ function resolveSourceRefConflict(
   return null;
 }
 
+// Canonical names from the M6 receipt dataset use the existing category artwork.
+const M6_PRODUCE_NAMES = new Set([
+  'dau bap',
+  'kho qua',
+  'bau',
+  'bi dao',
+  'bi do',
+  'hanh la',
+  'ngo ri',
+  'ngo gai',
+  'ca rot',
+  'khoai tay',
+  'su su',
+  'muop huong',
+  'dau que',
+  'gia do',
+  'nam kim cham',
+  'chanh tuoi',
+  'hanh tay',
+]);
+
 const PRODUCE_PHRASES = [
   'rau',
   'cai thia',
@@ -1300,7 +1321,7 @@ export function resolveFoodIllustration(
       if (hasAnyPhrase(norm, PACKAGED_PHRASES)) {
         return makeResolution('fallback_packaged_item', 'fallback', 'category');
       }
-      if (hasAnyPhrase(norm, PRODUCE_PHRASES)) {
+      if (M6_PRODUCE_NAMES.has(norm) || hasAnyPhrase(norm, PRODUCE_PHRASES)) {
         return makeResolution('fallback_veg_basket', 'fallback', 'category');
       }
     }

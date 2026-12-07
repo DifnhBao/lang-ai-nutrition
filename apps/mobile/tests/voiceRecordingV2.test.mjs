@@ -402,6 +402,8 @@ test('voiceRecorderMachine: manual stop + double-tap + native auto-stop produce 
   assert.equal(ctrlA.getState().phase, 'idle');
   assert.equal(ctrlA.getState().sheetVisible, false);
   ctrlA.dispose();
+  await Promise.resolve();
+  assert.deepEqual(deletedFiles, [], 'Confirmation owns the audio after successful handoff');
 
   // Case B: Native auto-stop fires FIRST at 30s -> MUST NOT call recorder.stop() again, AND manual stop right after is ignored!
   const recB = createFakeRecorder('file:///auto-native.m4a');

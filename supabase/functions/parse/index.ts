@@ -90,6 +90,54 @@ const OIL_NAME_PATTERN =
 
 const GRAM_UNIT_PATTERN = /^(g|gr|gram|gam|lang|kg|ki|can)$/;
 
+const RECEIPT_PAREN_PACKAGING_PATTERN =
+  /\((?:[^)]*\b(?:kg|g|gr|gram|gam|ml|l|lit|hop|vi|goi|tui|bo|trai|qua|khay|chai|loc|lon|cay|cu|mieng|cai|phan|suat|bich|hu|h\d+|v\d+)\b[^)]*)\)/i;
+
+const RECEIPT_TRAILING_UNIT_PATTERN =
+  /(?:\s+[-/]?\s*(?:\d+(?:[.,]\d+)?\s*)?(?:kg|g|gr|gram|gam|ml|l|lit|hop|vi|goi|tui|bo|trai|qua|khay|chai|loc|lon))+$/i;
+
+/**
+ * Làm sạch chuỗi truy vấn cho nhánh hóa đơn (`hint = 'receipt'`) trước khi embed() & match_foods(),
+ * trong khi vẫn giữ nguyên `raw_name` gốc để hiển thị và học alias `receipt_abbrev`.
+ * Ví dụ: "ĐẬU BẮP (KG)" -> "ĐẬU BẮP", "NGÒ RÍ (GÓI)" -> "NGÒ RÍ".
+ */
+function cleanReceiptMatchQuery(rawName: string): string {
+  const trimmed = rawName.trim();
+  if (!trimmed) return '';
+
+  // Tước bỏ cụm đóng gói trong ngoặc (so khớp trên bản không dấu để bắt cả (HỘP), (GÓI), (VỈ), (TÚI), (BÓ), (TRÁI)...)
+  const withoutParens = trimmed
+    .replace(/\([^)]*\)/g, (segment) => {
+      const normSeg = vnNorm(segment);
+      return RECEIPT_PAREN_PACKAGING_PATTERN.test(`(${normSeg})`) ? ' ' : segment;
+    })
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // Tước bỏ hậu tố đơn vị đóng gói đứng rời ở cuối chuỗi nếu còn sót
+  const tokens = withoutParens.split(' ');
+  while (tokens.length > 1) {
+    const lastNorm = vnNorm(tokens[tokens.length - 1]);
+    if (
+      /^(kg|g|gr|gram|gam|ml|l|lit|hop|vi|goi|tui|bo|trai|qua|khay|chai|loc|lon)$/.test(
+        lastNorm,
+      )
+    ) {
+      tokens.pop();
+    } else {
+      break;
+    }
+  }
+
+  const cleaned = tokens
+    .join(' ')
+    .replace(RECEIPT_TRAILING_UNIT_PATTERN, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return cleaned || trimmed;
+}
+
 function inferCookingMethodFromText(text: string | undefined): CookingMethod | null {
   if (!text) return null;
   const norm = vnNorm(text);
@@ -113,6 +161,7 @@ function getEnvFloat(name: string, fallback: number): number {
 function classifyMatchTier(
   top: MatchFoodsRpcRow | undefined,
   mode: 'hybrid' | 'trgm_only',
+  options?: { isReceipt?: boolean },
 ): MatchTier {
   if (!top) return 'unmatched';
 
@@ -131,9 +180,25 @@ function classifyMatchTier(
   const minTrgmFuzzy = getEnvFloat('MATCH_TRGM_FUZZY', 0.45);
 
   if (mode === 'trgm_only') {
+    if (options?.isReceipt) {
+      return trgmSim >= 0.5 ? 'auto' : 'unmatched';
+    }
     if (trgmSim >= minTrgmAuto) return 'auto';
     if (trgmSim >= minTrgmFuzzy) return 'fuzzy';
     return 'unmatched';
+  }
+
+  // Nhánh hóa đơn (hint = 'receipt'): siết ngưỡng chắc chắn hơn để tránh khớp sai món lạ
+  // (vd "NGÔ RÍ" -> "Gạo tẻ" hoặc "XÀ LÁCH LOLO XANH" -> "Bông cải xanh sống").
+  // Nếu cả trgm_sim < 0.50 lẫn vec_dist > 0.24 -> chuyển về 'unmatched' (Chưa khớp món, mở sẵn ô tìm).
+  if (options?.isReceipt) {
+    const receiptMinTrgm = getEnvFloat('RECEIPT_MATCH_TRGM_MIN', 0.50);
+    const receiptMaxVecDist = getEnvFloat('RECEIPT_MATCH_VEC_DIST_MAX', 0.24);
+    const hasReceiptMatch =
+      trgmSim >= receiptMinTrgm || (vecDist !== null && vecDist <= receiptMaxVecDist);
+    if (!hasReceiptMatch) {
+      return 'unmatched';
+    }
   }
 
   // Hybrid mode:
@@ -260,6 +325,7 @@ function buildFoodParsedItem(params: {
   matchMode: 'hybrid' | 'trgm_only';
   extraFlags?: ItemFlag[];
   decomposedFrom?: string;
+  isReceipt?: boolean;
 }): ParsedItem {
   const {
     raw_name,
@@ -274,10 +340,11 @@ function buildFoodParsedItem(params: {
     matchMode,
     extraFlags = [],
     decomposedFrom,
+    isReceipt = false,
   } = params;
 
   const candidates = buildCandidates(rpcRows, foodById);
-  const tier = classifyMatchTier(rpcRows[0], matchMode);
+  const tier = classifyMatchTier(rpcRows[0], matchMode, { isReceipt });
   const flags: ItemFlag[] = [...extraFlags];
 
   const addFlag = (f: ItemFlag) => {
@@ -286,7 +353,7 @@ function buildFoodParsedItem(params: {
 
   if (tier === 'unmatched' || candidates.length === 0) {
     addFlag('ai_estimate');
-    if (confidence < 0.65) {
+    if (isReceipt || confidence < 0.65) {
       addFlag('low_confidence');
     }
 
@@ -710,15 +777,6 @@ Deno.serve(async (req: Request): Promise<Response> => {
     const reqData = parsedReq.data;
     inputKindForLog = reqData.input.kind;
 
-    // M5 hỗ trợ 'text', 'audio' và 'image' (đọc nhãn dinh dưỡng; nhánh hóa đơn 'receipt' mở ở M6)
-    if (reqData.input.kind === 'image' && reqData.hint === 'receipt') {
-      throw new HttpError(
-        501,
-        'RECEIPT_NOT_YET_SUPPORTED',
-        'Đọc tem cân & hóa đơn sẽ được mở ở bản tiếp theo.',
-      );
-    }
-
     // Chặn file media quá lớn
     if (reqData.input.kind === 'audio') {
       const b64Len = reqData.input.media_b64?.length ?? 0;
@@ -743,9 +801,12 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
     const isLabelOnlyRequest =
       reqData.input.kind === 'image' && reqData.hint === 'label';
+    const isReceiptRequest =
+      reqData.input.kind === 'image' && reqData.hint === 'receipt';
+    const skipMealContextQueries = isLabelOnlyRequest || isReceiptRequest;
 
     // 3. Gom toàn bộ truy vấn đọc đầu luồng (idempotency + rate_limit + context) chạy 1 lượt song song
-    //    Khi đọc nhãn (hint = 'label'), bỏ qua tải Tủ đồ / Nồi / đơn vị để giảm độ trễ.
+    //    Khi đọc nhãn (label) hoặc hóa đơn (receipt), bỏ qua tải Tủ đồ / Nồi vào prompt để giảm độ trễ.
     const [idemRes, quota, profileRes, pantryRes, potsRes, unitsRes] = await Promise.all([
       authedSupabase
         .from('idempotency_keys')
@@ -759,7 +820,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         .select('portion_prefs, default_oil_g, tz')
         .eq('user_id', authedUserId)
         .maybeSingle(),
-      isLabelOnlyRequest
+      skipMealContextQueries
         ? Promise.resolve({ data: null, error: null })
         : authedSupabase
             .from('pantry_items')
@@ -768,7 +829,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
             .eq('archived', false)
             .order('purchased_at', { ascending: false })
             .limit(30),
-      isLabelOnlyRequest
+      skipMealContextQueries
         ? Promise.resolve({ data: null, error: null })
         : authedSupabase
             .from('pots')
@@ -869,6 +930,10 @@ Deno.serve(async (req: Request): Promise<Response> => {
     // 4. Gọi LLM bóc tách cấu trúc món ăn (bắt buộc log ai_calls từ đây trở đi)
     const llm = createLlmProvider();
     providerForLog = llm.name;
+    if (isReceiptRequest) {
+      modelForLog = (Deno.env.get('LLM_MODEL_HARD') ?? modelForLog).trim();
+      escalatedForLog = true;
+    }
     shouldLogAiCall = true;
 
     const promptCtx: PromptContext = {
@@ -893,7 +958,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
     // 4b. Nhánh nhanh cho ảnh nhãn dinh dưỡng (intent === 'label' hoặc hint === 'label'):
     //     Trả trực tiếp `label` đọc được (ngoại lệ ①), KHÔNG gọi embed() hay match_foods().
-    if (draft.intent === 'label' || isLabelOnlyRequest) {
+    if (!isReceiptRequest && (draft.intent === 'label' || isLabelOnlyRequest)) {
       if (!draft.label) {
         throw new HttpError(
           422,
@@ -953,7 +1018,15 @@ Deno.serve(async (req: Request): Promise<Response> => {
     // 5. Chuẩn hóa danh sách món đầu ra từ LLM:
     //    - Đồng bộ pot_ref <-> items[] (chống cộng đúp khi ăn hỗn hợp từ Nồi + món khác)
     //    - Ép nguyên liệu về 'raw' khi intent === 'cook' (trừ đồ 'na')
+    //    - Với hóa đơn/tem cân (isReceiptRequest): không gắn pot_id và không phân rã món ghép
     let workingItems: LlmDraftItem[] = draft.items.map((item) => {
+      if (isReceiptRequest) {
+        return {
+          ...item,
+          pot_id: undefined,
+          is_composite_dish: false,
+        };
+      }
       const hasValidPot = Boolean(item.pot_id && activePotById.has(item.pot_id));
       const cleanItem: LlmDraftItem = hasValidPot
         ? { ...item }
@@ -964,7 +1037,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       return cleanItem;
     });
 
-    if (draft.pot_ref && activePotById.has(draft.pot_ref.pot_id)) {
+    if (!isReceiptRequest && draft.pot_ref && activePotById.has(draft.pot_ref.pot_id)) {
       const refPot = activePotById.get(draft.pot_ref.pot_id)!;
       const existingPotIdx = workingItems.findIndex((it) => it.pot_id === refPot.id);
 
@@ -1021,15 +1094,26 @@ Deno.serve(async (req: Request): Promise<Response> => {
     }
 
     // 6. Batch embed chỉ cho các món thường (bỏ qua các dòng ăn từ Nồi)
+    //    Với hóa đơn (isReceiptRequest): làm sạch hậu tố đóng gói như (KG), (GÓI), (VỈ) trước khi embed/match,
+    //    nhưng vẫn giữ nguyên `raw_name` gốc để hiển thị và học alias.
+    const matchQueriesPerItem: string[] = workingItems.map((item) => {
+      if (item.pot_id && activePotById.has(item.pot_id)) return '';
+      return isReceiptRequest
+        ? cleanReceiptMatchQuery(item.raw_name)
+        : item.raw_name.trim();
+    });
+
     const uniqueNames: string[] = [];
     const normToUniqueIdx = new Map<string, number>();
 
-    for (const item of workingItems) {
+    for (let i = 0; i < workingItems.length; i++) {
+      const item = workingItems[i];
       if (item.pot_id && activePotById.has(item.pot_id)) continue;
-      const norm = vnNorm(item.raw_name);
+      const queryText = matchQueriesPerItem[i];
+      const norm = vnNorm(queryText);
       if (norm && !normToUniqueIdx.has(norm)) {
         normToUniqueIdx.set(norm, uniqueNames.length);
-        uniqueNames.push(item.raw_name.trim());
+        uniqueNames.push(queryText);
       }
     }
 
@@ -1045,16 +1129,17 @@ Deno.serve(async (req: Request): Promise<Response> => {
     // 7. Gọi match_foods() song song cho các món thường
     const tMatch0 = performance.now();
     const matchRowsPerItem: MatchFoodsRpcRow[][] = await Promise.all(
-      workingItems.map(async (item) => {
+      workingItems.map(async (item, i) => {
         if (item.pot_id && activePotById.has(item.pot_id)) {
           return [];
         }
-        const norm = vnNorm(item.raw_name);
+        const queryText = matchQueriesPerItem[i] || item.raw_name.trim();
+        const norm = vnNorm(queryText);
         const idx = normToUniqueIdx.get(norm);
         const vec = idx !== undefined ? embeddingsByIdx[idx] : null;
 
         const { data, error } = await authedSupabase!.rpc('match_foods', {
-          q: item.raw_name,
+          q: queryText,
           q_emb: vec ? formatPgvector(vec) : null,
           p_state: item.state === 'na' ? null : item.state,
           p_mode: reqData.match_mode,
@@ -1273,12 +1358,17 @@ Deno.serve(async (req: Request): Promise<Response> => {
           rpcRows: matchRowsPerItem[idx] ?? [],
           foodById,
           matchMode: reqData.match_mode,
+          isReceipt: isReceiptRequest,
         }),
       );
     }
 
     // 10. Gợi ý dầu ăn (R1b) khi intent === 'cook' mà chưa có dầu/mỡ và kiểu nấu !== 'luoc'
-    const finalIntent = resolvedPotRef ? 'eat_from_pot' : draft.intent;
+    const finalIntent = isReceiptRequest
+      ? 'purchase'
+      : resolvedPotRef
+      ? 'eat_from_pot'
+      : draft.intent;
     const inferredMethod = inferCookingMethodFromText(
       draft.transcript ?? reqData.input.text,
     );
@@ -1305,7 +1395,14 @@ Deno.serve(async (req: Request): Promise<Response> => {
       }
     }
 
-    const finalQuestion = draft.question ?? fallbackQuestion;
+    const receiptEmptyQuestion =
+      isReceiptRequest && parsedItems.length === 0
+        ? 'Không đọc được dòng thực phẩm nào trên hóa đơn/tem cân. Bạn chụp rõ hơn phần danh sách món giúp mình nhé?'
+        : undefined;
+    const finalQuestion = draft.question ?? fallbackQuestion ?? receiptEmptyQuestion;
+    const finalStoreDetected = isReceiptRequest
+      ? (draft.store_detected ?? 'other')
+      : draft.store_detected;
     const finalPotName =
       finalIntent === 'cook'
         ? (draft.pot_name?.trim() ||
@@ -1331,7 +1428,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
       items: parsedItems,
       ...(draft.label ? { label: draft.label } : {}),
       ...(resolvedPotRef ? { pot_ref: resolvedPotRef } : {}),
-      ...(draft.store_detected ? { store_detected: draft.store_detected } : {}),
+      ...(finalStoreDetected ? { store_detected: finalStoreDetected } : {}),
       ...(finalQuestion ? { questions: [finalQuestion] } : {}),
       meta: {
         model: llmResult.model,

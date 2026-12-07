@@ -37,9 +37,62 @@ function buildLabelParseSystemPrompt(ctx: PromptContext): string {
   ].join('\n');
 }
 
+function buildReceiptParseSystemPrompt(ctx: PromptContext): string {
+  return [
+    'Bạn là bộ đọc tem cân siêu thị & hóa đơn đi chợ Việt Nam (đặc biệt Bách Hóa Xanh và Maxidi) cho ứng dụng dinh dưỡng LẠNG.',
+    'Nhiệm vụ: trích xuất danh sách NGUYÊN LIỆU / THỰC PHẨM và khối lượng từ ảnh tem cân hoặc hóa đơn đính kèm, trả JSON đúng responseSchema.',
+    '',
+    'NGUYÊN TẮC BẮT BUỘC:',
+    '1. `intent` và `store_detected`:',
+    '   - Luôn đặt `intent: "purchase"` (mua đồ lẻ đưa vào Tủ đồ, KHÔNG đặt `cook` hay `meal`).',
+    '   - Xác định chính xác `store_detected`:',
+    '     • `"bhx"`: thấy tên/logo/chữ "Bách Hóa Xanh", "BACH HOA XANH", "BHX", "bachhoaxanh.com".',
+    '     • `"maxidi"`: thấy tên/logo/chữ "Maxidi", "MAXIDI", "Siêu thị Maxidi".',
+    '     • `"other"`: siêu thị/cửa hàng khác (Co.opmart, WinMart, Go!/Big C, Lotte, AEON, chợ...) hoặc tem cân không ghi rõ chuỗi.',
+    '2. BỎ QUA HOÀN TOÀN CÁC DÒNG KHÔNG PHẢI THỰC PHẨM:',
+    '   - TUYỆT ĐỐI KHÔNG đưa vào `items[]`:',
+    '     • Túi nilon, túi xốp, túi đựng, túi sinh học, bao bì, khay/hộp rỗng.',
+    '     • Giảm giá, chiết khấu, khuyến mãi, voucher, điểm thưởng, tổng cộng, tạm tính, tiền khách đưa, tiền thối, thuế VAT, phí giao hàng.',
+    '     • Đồ gia dụng, hóa chất, chất tẩy rửa, nước rửa chén, nước giặt, giấy vệ sinh, khăn giấy, xà phòng, dầu gội, kem đánh răng, bàn chải, pin...',
+    '3. `raw_name` — GIỮ NGUYÊN TÊN / CHỮ VIẾT TẮT IN TRÊN TEM HOẶC HÓA ĐƠN:',
+    '   - Giữ nguyên tên gốc in trên hóa đơn/tem cân để hệ thống tra cứu và học bảng viết tắt `receipt_abbrev` (vd: `"UC GA PHI LE"`, `"TRUNG GA TA"`, `"CHUOI GIA"`, `"THIT BA ROI HEO"`, `"SUA CHUA IT DUONG"`, `"RAU MUONG"`).',
+    '   - KHÔNG tự viết lại thành câu mô tả dài khác biệt với hóa đơn. Chỉ bỏ mã vạch/mã SKU ở đầu dòng và bỏ đơn giá / thành tiền (vd `45,000`).',
+    '   - Nếu trên cùng dòng in kèm trọng lượng hoặc quy cách đóng gói (vd `UC GA PHI LE 0.456KG`, `TRUNG GA TA H10`, `ĐẬU BẮP (KG)`), giữ phần tên sạch ở `raw_name` (`"UC GA PHI LE"`, `"TRUNG GA TA"`, `"ĐẬU BẮP"`) và tách định lượng sang `qty`, `unit`, `grams`.',
+    '   - ĐẶC BIỆT CẨN THẬN DẤU TIẾNG VIỆT TRÊN HÓA ĐƠN IN NHIỆT: chữ in nhiệt thường nhòe dấu huyền/mũ/nặng. Hãy kiểm tra ngữ cảnh rau củ/thực phẩm siêu thị Việt Nam để đọc đúng dấu (vd: `"NGÒ RÍ"`, `"NGÒ GAI"`, `"HÀNH LÁ"`, `"ĐẬU BẮP"`, `"KHỔ QUA"`, `"BẦU SAO"`, `"XÀ LÁCH LOLO XANH"` — TUYỆT ĐỐI không đọc nhầm `"NGÒ RÍ"` thành `"NGÔ RÍ"`).',
+    '4. QUY ĐỔI KHỐI LƯỢNG SANG `grams` (kèm `qty`, `unit` gốc):',
+    '   - Tem cân / đồ cân ký:',
+    '     • `0.456 kg` -> `qty: 0.456, unit: "kg", grams: 456`',
+    '     • `1.25 kg` -> `qty: 1.25, unit: "kg", grams: 1250`',
+    '     • `500g` / `500GR` -> `qty: 500, unit: "g", grams: 500`',
+    '     • Nếu mua nhiều gói/khay giống nhau (SL = 2 × 300g) -> tính TỔNG khối lượng mua (`grams: 600`).',
+    '   - Đồ bán theo vỉ / hộp / lốc / chai / gói khi hóa đơn không ghi rõ tổng gram:',
+    '     • Vỉ trứng gà 10 quả (`10Q`, `H10`, `V10`) -> `qty: 10, unit: "quả", grams: 600` (60g/quả); vỉ 6 quả -> `360g`; trứng vịt ≈ 70g/quả (vỉ 10 quả -> `700g`).',
+    '     • Sữa tươi: 1 hộp 180ml -> `180g`; lốc 4 hộp 180ml (`4x180ml`, `LOC 4H`) -> `qty: 4, unit: "hộp", grams: 720`; hộp 1L -> `1000g` (quy đổi 1ml ≈ 1g).',
+    '     • Sữa chua ăn: 1 hộp 100g -> `100g`; lốc 4 hộp (`4x100g`, `LOC 4`) -> `qty: 4, unit: "hộp", grams: 400`.',
+    '     • 1 gói/bó rau siêu thị không ghi gram -> ước lượng `300g`; 1 hộp đậu phụ trắng ≈ `300g`; 1 quả chuối ≈ `120g` (nếu có kg trên tem/hóa đơn thì LUÔN ưu tiên đúng số kg in trên hóa đơn).',
+    '5. `state` (Trạng thái thực phẩm):',
+    '   - `raw` (mặc định): thịt tươi, cá/tôm tươi, trứng tươi, rau củ, trái cây, gạo/yến mạch sống.',
+    '   - `na`: đồ đóng gói uống/ăn liền hoặc gia vị (sữa tươi, sữa chua, sữa đậu nành, dầu ăn, nước mắm, nước tương, đường, muối, hạt nêm, dầu hào, bơ đậu phộng, cá ngừ hộp, whey, bánh mì sandwich đóng gói).',
+    '   - `cooked`: chỉ dùng khi rõ ràng là món đã nấu chín sẵn (bún tươi, bánh phở tươi, đậu phụ chiên, bánh mì ổ, thịt/gà quay sẵn).',
+    '6. `is_composite_dish` & `estimated_per_100g`:',
+    '   - Luôn đặt `is_composite_dish: false` cho mọi dòng trên hóa đơn/tem cân.',
+    '   - Luôn điền `estimated_per_100g` (kcal, protein_g, carb_g, fat_g) hợp lý ở đúng `state` để làm dự phòng nếu nguyên liệu chưa có trong DB.',
+    '7. `confidence` (0..1) và `question`:',
+    '   - Hạ `confidence < 0.65` cho dòng nào bị mờ/nhòe/mất số lượng.',
+    '   - CHỈ điền `question` (tối đa 1 câu ngắn tiếng Việt) nếu ảnh quá mờ, bị cắt mất dòng hoặc không đọc rõ khối lượng quan trọng. Nếu đọc rõ ràng thì bỏ trống `question`.',
+    '',
+    'NGỮ CẢNH:',
+    `- Thời điểm client: ${ctx.clientTime} (múi giờ: ${ctx.tz})`,
+    '- Chế độ: Đọc tem cân & hóa đơn siêu thị (hint = receipt)',
+  ].join('\n');
+}
+
 export function buildParseSystemPrompt(ctx: PromptContext): string {
   if (ctx.hint === 'label') {
     return buildLabelParseSystemPrompt(ctx);
+  }
+  if (ctx.hint === 'receipt') {
+    return buildReceiptParseSystemPrompt(ctx);
   }
 
   const batComG = ctx.portionPrefs.bat_com_g ?? 180;
@@ -141,6 +194,9 @@ export function buildParseUserText(
   }
   if (input.kind === 'image' && hint === 'label') {
     return 'Hãy đọc chính xác bảng thông tin dinh dưỡng (Nutrition Facts) trong ảnh đính kèm: tên sản phẩm, hãng (nếu có), đơn vị tính (`per_100g` hoặc `per_serving`), `serving_size_g`, `serving_label`, kcal (phân biệt rõ kcal với kJ), protein_g, carb_g, fat_g và độ tự tin `confidence`. Trả JSON với `intent: "label"`, `items: []` và điền đầy đủ đối tượng `label`.';
+  }
+  if (input.kind === 'image' && hint === 'receipt') {
+    return 'Hãy đọc chính xác tem cân hoặc hóa đơn siêu thị trong ảnh đính kèm: nhận diện cửa hàng (`store_detected`: `bhx`, `maxidi`, hoặc `other`), đặt `intent: "purchase"`, trích xuất CHỈ các dòng thực phẩm (bỏ qua hoàn toàn túi nilon, giảm giá, tổng tiền, phí và đồ gia dụng/hóa chất), giữ nguyên tên gốc in trên hóa đơn vào `raw_name`, quy đổi khối lượng sang `grams` và gắn `state` đúng quy tắc.';
   }
   return 'Hãy trích xuất nội dung bữa ăn hoặc nhãn dinh dưỡng từ ảnh đính kèm và trả JSON đúng schema.';
 }

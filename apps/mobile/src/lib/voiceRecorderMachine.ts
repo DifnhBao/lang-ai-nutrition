@@ -476,6 +476,8 @@ export function createVoiceRecorderController(
         return;
       }
 
+      // Home or the durable outbox now owns the recording, including during opt-in upload.
+      activeSession = null;
       // Hoàn tất handoff sang ConfirmationCard (không tự lưu bữa ăn)
       emitTelemetry(makeEmptyTelemetry(session.sessionId));
       setPhase('idle', { sheetVisible: false });

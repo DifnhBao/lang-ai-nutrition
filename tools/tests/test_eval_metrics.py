@@ -268,6 +268,116 @@ class TestEvalMetrics(unittest.TestCase):
         self.assertAlmostEqual(lm["serving_size_mae_pct"], 0.0)
         self.assertAlmostEqual(m["latency_ms"]["total"]["p50"], 1750.0)
 
+    def test_compute_parse_metrics_image_receipt(self) -> None:
+        rec1 = ParseEvalItem(
+            id="pr01",
+            input_kind="image_receipt",
+            input_label="[image_receipt] images/pr01.jpg",
+            expected_intent="purchase",
+            expected_store="bhx",
+            actual_store="bhx",
+            expected_items=(
+                {"food_name": "Ức gà phi lê", "raw_label": "UC GA PHI LE", "state": "raw", "grams": 456},
+                {"food_name": "Trứng gà", "raw_label": "TRUNG GA TA", "state": "raw", "grams": 600},
+                {"food_name": "Chuối tiêu", "raw_label": "CHUOI GIA", "state": "raw", "grams": 1000},
+            ),
+            tags=("receipt", "bhx"),
+            actual_intent="purchase",
+            actual_transcript=None,
+            actual_items=(
+                {
+                    "raw_name": "UC GA PHI LE",
+                    "grams": 456,
+                    "state": "raw",
+                    "match": {
+                        "food_id": "f-uc-ga",
+                        "candidates": [{"food_id": "f-uc-ga", "name_vi": "Ức gà phi lê"}],
+                    },
+                    "flags": [],
+                },
+                {
+                    "raw_name": "TRUNG GA TA",
+                    "grams": 600,
+                    "state": "raw",
+                    "match": {
+                        "food_id": "f-trung-ga",
+                        "candidates": [{"food_id": "f-trung-ga", "name_vi": "Trứng gà"}],
+                    },
+                    "flags": [],
+                },
+                {
+                    "raw_name": "CHUOI GIA",
+                    "grams": 1100,  # 10% gram error
+                    "state": "raw",
+                    "match": {
+                        # Giả lập bóc đúng raw_label nhưng match DB trượt top-1 (ai_estimate)
+                        "candidates": [],
+                    },
+                    "flags": ["ai_estimate"],
+                },
+            ),
+            model="gemini-3.5-flash",
+            escalated=True,
+            latency_llm_ms=1900.0,
+            latency_embed_ms=250.0,
+            latency_match_ms=120.0,
+            latency_total_ms=2400.0,
+            prompt_tokens=1500,
+            output_tokens=280,
+        )
+        rec2 = ParseEvalItem(
+            id="pr02",
+            input_kind="image_receipt",
+            input_label="[image_receipt] images/pr02.jpg",
+            expected_intent="purchase",
+            expected_store="maxidi",
+            actual_store="other",
+            expected_items=(
+                {"food_name": "Thịt ba chỉ", "raw_label": "BA CHI HEO", "state": "raw", "grams": 500},
+            ),
+            tags=("weigh_sticker", "maxidi"),
+            actual_intent="purchase",
+            actual_transcript=None,
+            actual_items=(
+                {
+                    "raw_name": "BA CHI HEO",
+                    "grams": 500,
+                    "state": "raw",
+                    "match": {
+                        "food_id": "f-ba-chi",
+                        "candidates": [{"food_id": "f-ba-chi", "name_vi": "Thịt ba chỉ"}],
+                    },
+                    "flags": [],
+                },
+            ),
+            model="gemini-3.5-flash",
+            escalated=True,
+            latency_llm_ms=1500.0,
+            latency_embed_ms=200.0,
+            latency_match_ms=100.0,
+            latency_total_ms=2000.0,
+            prompt_tokens=1100,
+            output_tokens=180,
+        )
+
+        m = compute_parse_metrics([rec1, rec2])
+        self.assertEqual(m["total"], 2)
+        self.assertAlmostEqual(m["intent_accuracy"], 1.0)
+        self.assertAlmostEqual(m["item_f1"], 1.0)
+        # Gram errors: 0%, 0%, 10%, 0% -> mean = 2.5%
+        self.assertAlmostEqual(m["gram_mae_pct"], 2.5, places=2)
+        self.assertEqual(m["escalated_count"], 2)
+        rm = m["receipt_metrics"]
+        self.assertIsNotNone(rm)
+        self.assertEqual(rm["total"], 2)
+        self.assertEqual(rm["store_hits"], 1)
+        self.assertAlmostEqual(rm["store_accuracy"], 0.5)
+        # 3 out of 4 expected receipt items matched DB top-1
+        self.assertEqual(rm["match_top1_hits"], 3)
+        self.assertEqual(rm["match_top1_total"], 4)
+        self.assertAlmostEqual(rm["match_top1_accuracy"], 0.75)
+        self.assertAlmostEqual(m["latency_ms"]["total"]["p50"], 2200.0)
+
 
 if __name__ == "__main__":
     unittest.main()

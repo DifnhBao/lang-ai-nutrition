@@ -21,47 +21,48 @@ import { COLORS, RADII, TABULAR_NUMS } from '../theme/tokens';
 export type CameraCaptureMode = 'label' | 'receipt';
 
 export interface CameraCaptureResult extends PreparedImagePayload {
-  hint: 'label';
+  hint: CameraCaptureMode;
 }
 
 interface CameraCaptureModalProps {
   visible: boolean;
+  initialMode?: CameraCaptureMode;
   onClose: () => void;
   onCaptured: (result: CameraCaptureResult) => void;
 }
 
 /**
- * Modal chụp ảnh nhãn dinh dưỡng theo chuẩn Warm Clean Organic:
+ * Modal chụp ảnh nhãn dinh dưỡng & tem cân / hóa đơn theo chuẩn Warm Clean Organic:
  * - Xin quyền camera thân thiện (không dùng thư viện native ngoài expo-camera)
- * - Khung căn bảng dinh dưỡng gọn, bật/tắt đèn pin
- * - Thanh chọn 2 chế độ: Nhãn dinh dưỡng (mặc định) & Tem / Hóa đơn (khóa tạm cho bản sau)
- * - Bước xem lại ảnh sau khi chụp (Chụp lại / Đọc nhãn) để tránh gửi ảnh mờ
+ * - Khung căn tự điều chỉnh theo chế độ (Nhãn dinh dưỡng / Tem & Hóa đơn dài)
+ * - Thanh chọn mượt 2 chế độ: Nhãn dinh dưỡng & Tem / Hóa đơn
+ * - Bước xem lại ảnh sau khi chụp (Chụp lại / Đọc nhãn hoặc Đọc hóa đơn) để tránh gửi ảnh mờ
  */
 export function CameraCaptureModal({
   visible,
+  initialMode = 'label',
   onClose,
   onCaptured,
 }: CameraCaptureModalProps) {
   const [permission, requestPermission] = useCameraPermissions();
   const cameraRef = useRef<CameraView | null>(null);
 
+  const [mode, setMode] = useState<CameraCaptureMode>(initialMode);
   const [cameraReady, setCameraReady] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
   const [capturing, setCapturing] = useState(false);
   const [preview, setPreview] = useState<PreparedImagePayload | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const previewRef = useRef<PreparedImagePayload | null>(null);
   previewRef.current = preview;
 
-  // Khi mở modal, reset trạng thái và xin quyền nhẹ nếu chưa từng hỏi
+  // Khi mở modal, đặt đúng chế độ mặc định và xin quyền nhẹ nếu chưa từng hỏi
   useEffect(() => {
     if (!visible) {
       setCameraReady(false);
       setTorchOn(false);
       setCapturing(false);
-      setNotice(null);
       setErrorMsg(null);
       if (previewRef.current) {
         deleteTempImageFile(previewRef.current.uri);
@@ -70,10 +71,11 @@ export function CameraCaptureModal({
       return;
     }
 
+    setMode(initialMode);
     if (permission && !permission.granted && permission.canAskAgain) {
       void requestPermission();
     }
-  }, [visible, permission, requestPermission]);
+  }, [visible, initialMode, permission, requestPermission]);
 
   // Dọn file tạm nếu modal unmount bất ngờ
   useEffect(() => {
@@ -83,12 +85,6 @@ export function CameraCaptureModal({
       }
     };
   }, []);
-
-  useEffect(() => {
-    if (!notice) return;
-    const t = setTimeout(() => setNotice(null), 2600);
-    return () => clearTimeout(t);
-  }, [notice]);
 
   const handleClose = () => {
     if (capturing) return;
@@ -104,7 +100,6 @@ export function CameraCaptureModal({
     if (capturing || !cameraReady || !cameraRef.current) return;
     setCapturing(true);
     setErrorMsg(null);
-    setNotice(null);
     try {
       const prepared = await captureAndCompressFromCamera(cameraRef.current);
       setTorchOn(false);
@@ -130,9 +125,9 @@ export function CameraCaptureModal({
     if (!preview) return;
     const payload: CameraCaptureResult = {
       ...preview,
-      hint: 'label',
+      hint: mode,
     };
-    // Chuyển quyền quản lý vòng đời file tạm sang HomeScreen (không xóa ở đây)
+    // Chuyển quyền quản lý vòng đời file tạm sang màn hình gọi (không xóa ở đây)
     previewRef.current = null;
     setPreview(null);
     setTorchOn(false);
@@ -150,6 +145,7 @@ export function CameraCaptureModal({
   if (!visible) return null;
 
   const isGranted = Boolean(permission?.granted);
+  const isReceiptMode = mode === 'receipt';
 
   return (
     <Modal
@@ -171,7 +167,11 @@ export function CameraCaptureModal({
           </Pressable>
 
           <Text style={styles.topTitle}>
-            {preview ? 'Xem lại ảnh' : 'Chụp nhãn'}
+            {preview
+              ? 'Xem lại ảnh'
+              : isReceiptMode
+                ? 'Chụp hóa đơn'
+                : 'Chụp nhãn'}
           </Text>
 
           {isGranted && !preview ? (
@@ -193,33 +193,44 @@ export function CameraCaptureModal({
           )}
         </View>
 
-        {/* Thanh chọn nhanh 2 chế độ: Nhãn dinh dưỡng | Tem / Hóa đơn (khóa tạm) */}
+        {/* Thanh chọn mượt 2 chế độ: Nhãn dinh dưỡng | Tem / Hóa đơn */}
         {!preview ? (
           <View style={styles.modeBarWrap}>
             <View style={styles.modeBar}>
               <Pressable
-                style={[styles.modePill, styles.modePillActive]}
-                onPress={() => setNotice(null)}
+                style={[styles.modePill, !isReceiptMode && styles.modePillActive]}
+                onPress={() => {
+                  setMode('label');
+                  setErrorMsg(null);
+                }}
               >
-                <Text style={[styles.modeText, styles.modeTextActive]}>
+                <Text
+                  style={[
+                    styles.modeText,
+                    !isReceiptMode && styles.modeTextActive,
+                  ]}
+                >
                   Nhãn dinh dưỡng
                 </Text>
               </Pressable>
 
               <Pressable
-                style={[styles.modePill, styles.modePillLocked]}
-                onPress={() =>
-                  setNotice('Chụp tem cân & hóa đơn sẽ mở ở bản tiếp theo')
-                }
+                style={[styles.modePill, isReceiptMode && styles.modePillActive]}
+                onPress={() => {
+                  setMode('receipt');
+                  setErrorMsg(null);
+                }}
               >
-                <Text style={styles.modeTextLocked}>Tem / Hóa đơn</Text>
-                <View style={styles.soonBadge}>
-                  <Text style={styles.soonBadgeText}>Sắp có</Text>
-                </View>
+                <Text
+                  style={[
+                    styles.modeText,
+                    isReceiptMode && styles.modeTextActive,
+                  ]}
+                >
+                  Tem / Hóa đơn
+                </Text>
               </Pressable>
             </View>
-
-            {notice ? <Text style={styles.noticeText}>{notice}</Text> : null}
           </View>
         ) : null}
 
@@ -238,7 +249,7 @@ export function CameraCaptureModal({
               </View>
               <Text style={styles.permTitle}>Cho phép dùng máy ảnh</Text>
               <Text style={styles.permSub}>
-                Chụp bảng dinh dưỡng trên hộp sữa, whey, yến mạch để lưu món riêng.
+                Chụp bảng dinh dưỡng hoặc tem cân, hóa đơn đi chợ để lưu nhanh vào LẠNG.
               </Text>
 
               {errorMsg ? (
@@ -275,7 +286,9 @@ export function CameraCaptureModal({
 
             <View style={styles.reviewFooter}>
               <Text style={[styles.reviewHint, TABULAR_NUMS]}>
-                Chữ số trên bảng dinh dưỡng đã rõ nét chưa?
+                {isReceiptMode
+                  ? 'Tên món và khối lượng trên hóa đơn đã rõ nét chưa?'
+                  : 'Chữ số trên bảng dinh dưỡng đã rõ nét chưa?'}
               </Text>
               {__DEV__ ? (
                 <Text style={[styles.devMetaText, TABULAR_NUMS]}>
@@ -301,13 +314,15 @@ export function CameraCaptureModal({
                   ]}
                   onPress={handleConfirmPhoto}
                 >
-                  <Text style={styles.confirmBtnText}>Đọc nhãn</Text>
+                  <Text style={styles.confirmBtnText}>
+                    {isReceiptMode ? 'Đọc hóa đơn' : 'Đọc nhãn'}
+                  </Text>
                 </Pressable>
               </View>
             </View>
           </View>
         ) : (
-          /* Camera live + khung căn nhãn + nút chụp lớn ở vùng ngón cái */
+          /* Camera live + khung căn tự co giãn + nút chụp lớn ở vùng ngón cái */
           <View style={styles.stage}>
             <View style={styles.cameraContainer}>
               <CameraView
@@ -322,16 +337,31 @@ export function CameraCaptureModal({
                 }
               />
 
-              {/* Khung căn nhãn gọn (4 góc bằng View thuần RN) */}
-              <View style={styles.overlayWrap} pointerEvents="none">
-                <View style={styles.guideBox}>
+              {/* Khung căn gọn (4 góc bằng View thuần RN; rộng & dài hơn cho hóa đơn) */}
+              <View
+                style={[
+                  styles.overlayWrap,
+                  isReceiptMode && styles.overlayWrapReceipt,
+                ]}
+                pointerEvents="none"
+              >
+                <View
+                  style={[
+                    styles.guideBox,
+                    isReceiptMode && styles.guideBoxReceipt,
+                  ]}
+                >
                   <View style={[styles.corner, styles.cornerTL]} />
                   <View style={[styles.corner, styles.cornerTR]} />
                   <View style={[styles.corner, styles.cornerBL]} />
                   <View style={[styles.corner, styles.cornerBR]} />
                 </View>
                 <View style={styles.guidePill}>
-                  <Text style={styles.guideText}>Căn bảng dinh dưỡng vào khung</Text>
+                  <Text style={styles.guideText}>
+                    {isReceiptMode
+                      ? 'Căn rõ tên món và khối lượng'
+                      : 'Căn bảng dinh dưỡng vào khung'}
+                  </Text>
                 </View>
               </View>
             </View>
@@ -351,7 +381,11 @@ export function CameraCaptureModal({
                 ]}
                 disabled={!cameraReady || capturing}
                 onPress={() => void handleTakePicture()}
-                accessibilityLabel="Chụp ảnh nhãn dinh dưỡng"
+                accessibilityLabel={
+                  isReceiptMode
+                    ? 'Chụp ảnh tem cân hoặc hóa đơn'
+                    : 'Chụp ảnh nhãn dinh dưỡng'
+                }
               >
                 <View style={styles.shutterInner}>
                   {capturing ? (
@@ -449,9 +483,6 @@ const styles = StyleSheet.create({
   modePillActive: {
     backgroundColor: COLORS.brand,
   },
-  modePillLocked: {
-    backgroundColor: 'transparent',
-  },
   modeText: {
     fontSize: 13,
     fontWeight: '800',
@@ -459,28 +490,6 @@ const styles = StyleSheet.create({
   },
   modeTextActive: {
     color: '#FFFFFF',
-  },
-  modeTextLocked: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: 'rgba(255,255,255,0.55)',
-  },
-  soonBadge: {
-    backgroundColor: 'rgba(255,255,255,0.16)',
-    borderRadius: RADII.pill,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-  },
-  soonBadgeText: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: 'rgba(255,255,255,0.85)',
-  },
-  noticeText: {
-    textAlign: 'center',
-    fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.amberBorder,
   },
   stage: {
     flex: 1,
@@ -503,11 +512,21 @@ const styles = StyleSheet.create({
     gap: 16,
     paddingHorizontal: 28,
   },
+  overlayWrapReceipt: {
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+    gap: 10,
+  },
   guideBox: {
     width: '100%',
     maxWidth: 310,
     aspectRatio: 0.78,
     position: 'relative',
+  },
+  guideBoxReceipt: {
+    maxWidth: 348,
+    aspectRatio: 0.62,
+    flexShrink: 1,
   },
   corner: {
     position: 'absolute',

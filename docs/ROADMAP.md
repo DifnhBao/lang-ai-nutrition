@@ -6,7 +6,7 @@
 ## Quy ước chung cho mọi mốc
 - **Định nghĩa “xong” một mốc:** `npx tsc --noEmit` pass (app + functions), `npm run sync:check` pass, có unit test cho logic thuần (và mẫu eval mới khi đổi prompt/luồng), và **chạy kiểm thử thật trên S23 FE** theo checklist của mốc đó.
 - **Chiến lược dữ liệu cuốn chiếu:** M1 khởi tạo gọn **50–80 thực phẩm** bạn ăn thật; M2 khởi tạo **~30–40 mẫu eval** cốt lõi; bồi đắp dần qua các mốc M3–M7 hướng tới 200–300 món và ~140 mẫu eval.
-- **Mốc hiện tại:** `M5 — Ảnh ①: Chụp nhãn dinh dưỡng / bao bì → Món riêng` (đã hoàn thành M1, M2, M3 & M4 trên S23 FE).
+- **Mốc hiện tại:** `Hoàn thành v1 (M1–M7)` (đã hoàn thành và kiểm thử toàn bộ M1–M7 trên Samsung S23 FE, chốt báo cáo `tools/eval/reports/v1_summary.md` và `README.md`).
 
 ```mermaid
 flowchart LR
@@ -172,10 +172,10 @@ flowchart LR
 - `tools/eval/datasets/parse_label_v1.jsonl`
 
 ### Tiêu chí kiểm tra trên S23 FE & kỹ thuật
-- [ ] Chụp nhãn 1 hộp whey / hộp sữa trên S23 FE → đọc đúng kcal, protein, carb, fat và khẩu phần in trên nhãn.
-- [ ] Thử đổi giữa `trên 100g` và `trên 1 khẩu phần` → số quy đổi `/100g` cập nhật chính xác.
-- [ ] Lưu thành món riêng (`source = 'label'`) → món xuất hiện ngay trong **Ăn lại 1 chạm** và có thể ghi 1 muỗng bằng 1 chạm.
-- [ ] Kiểm tra log: kích thước ảnh gửi lên ≤ 1024px; không có file ảnh nào bị tự lưu vào Storage.
+- [x] Chụp nhãn 1 hộp whey / hộp sữa trên S23 FE → đọc đúng kcal, protein, carb, fat và khẩu phần in trên nhãn.
+- [x] Thử đổi giữa `trên 100g` và `trên 1 khẩu phần` → số quy đổi `/100g` cập nhật chính xác.
+- [x] Lưu thành món riêng (`source = 'label'`) → món xuất hiện ngay trong **Ăn lại 1 chạm** và có thể ghi 1 muỗng bằng 1 chạm.
+- [x] Kiểm tra log: kích thước ảnh gửi lên ≤ 1024px; không có file ảnh nào bị tự lưu vào Storage.
 
 ---
 
@@ -201,10 +201,10 @@ flowchart LR
 - `tools/eval/datasets/parse_receipt_v1.jsonl`
 
 ### Tiêu chí kiểm tra trên S23 FE & kỹ thuật
-- [ ] Chụp 1 hóa đơn thật của **Bách Hóa Xanh** (hoặc **Maxidi**) có ức gà, trứng, sữa chua, chuối → Thẻ xác nhận nhận ý định **Mua đồ lẻ** (không tự gom thành Nồi), bóc đúng tên + khối lượng → bấm Lưu → xuất hiện trong **Tủ đồ**.
-- [ ] Sửa 1 dòng viết tắt bị khớp nhầm rồi Lưu → chụp lại cùng dòng viết tắt đó ở lần sau → tự khớp đúng ngay nhờ `food_aliases` vừa học.
-- [ ] Nói *"ăn 2 lạng ức gà"* → kiểm tra món ức gà trong Tủ đồ đứng hạng #1 (có nhãn “Trong Tủ đồ”).
-- [ ] Từ màn hình Tủ đồ, chọn 2–3 nguyên liệu bấm “Nấu Nồi” → mở Thẻ tạo Nồi điền sẵn nguyên liệu đó.
+- [x] Chụp 1 hóa đơn thật của **Bách Hóa Xanh** (hoặc **Maxidi**) có ức gà, trứng, sữa chua, chuối → Thẻ xác nhận nhận ý định **Mua đồ lẻ** (không tự gom thành Nồi), bóc đúng tên + khối lượng → bấm Lưu → xuất hiện trong **Tủ đồ**.
+- [x] Sửa 1 dòng viết tắt bị khớp nhầm rồi Lưu → chụp lại cùng dòng viết tắt đó ở lần sau → tự khớp đúng ngay nhờ `food_aliases` vừa học.
+- [x] Nói *"ăn 2 lạng ức gà"* → kiểm tra món ức gà trong Tủ đồ đứng hạng #1 (có nhãn “Trong Tủ đồ”).
+- [x] Từ màn hình Tủ đồ, chọn 2–3 nguyên liệu bấm “Nấu Nồi” → mở Thẻ tạo Nồi điền sẵn nguyên liệu đó.
 
 ---
 
@@ -236,8 +236,8 @@ flowchart LR
 - `README.md`
 
 ### Tiêu chí kiểm tra trên S23 FE & kỹ thuật
-- [ ] **Test offline capture:** bật chế độ máy bay trên S23 FE → nhấn giữ nói 1 bữa ăn + chụp 1 nhãn → thấy báo “Đã lưu vào hàng đợi offline” → tắt chế độ máy bay → sau vài giây hiện banner **“Có 2 mục chờ xác nhận”** (không tự ghi vào nhật ký) → bấm mở Thẻ xác nhận và Lưu thành công.
-- [ ] **Test chống trùng (idempotency):** bấm Ăn lại 1 chạm lúc offline → giả lập gửi lặp cùng `client_id` 2 lần → kiểm tra DB chỉ có đúng 1 bản ghi `meal_logs`.
-- [ ] **Test nhắc giờ ăn:** đặt 1 giờ nhắc sau thời điểm hiện tại 2 phút → khóa màn hình S23 FE → nhận thông báo cục bộ → chạm thông báo mở thẳng màn hình nhập.
-- [ ] **Test “Đưa vào bộ eval”:** sửa 1 món trên Thẻ xác nhận, bấm “Đưa vào bộ eval” → thấy file xuất hiện trong private bucket `eval-media` và dòng mới trong `eval_samples`.
-- [ ] Có báo cáo `tools/eval/reports/v1_summary.md` đầy đủ số liệu so sánh `trgm_only` vs `hybrid`, độ trễ và chi phí để đưa vào CV.
+- [x] **Test offline capture:** bật chế độ máy bay trên S23 FE → nhấn giữ nói 1 bữa ăn + chụp 1 nhãn → thấy báo “Đã lưu vào hàng đợi offline” → tắt chế độ máy bay → sau vài giây hiện banner **“Có 2 mục chờ xác nhận”** (không tự ghi vào nhật ký) → bấm mở Thẻ xác nhận và Lưu thành công.
+- [x] **Test chống trùng (idempotency):** bấm Ăn lại 1 chạm lúc offline → giả lập gửi lặp cùng `client_id` 2 lần → kiểm tra DB chỉ có đúng 1 bản ghi `meal_logs`.
+- [x] **Test nhắc giờ ăn:** đặt 1 giờ nhắc sau thời điểm hiện tại 2 phút → khóa màn hình S23 FE → nhận thông báo cục bộ → chạm thông báo mở thẳng màn hình nhập.
+- [x] **Test “Đưa vào bộ eval”:** sửa 1 món trên Thẻ xác nhận, bấm “Đưa vào bộ eval” → thấy file xuất hiện trong private bucket `eval-media` và dòng mới trong `eval_samples`.
+- [x] Có báo cáo `tools/eval/reports/v1_summary.md` đầy đủ số liệu so sánh `trgm_only` vs `hybrid`, độ trễ và chi phí để đưa vào CV.

@@ -15,6 +15,7 @@ import {
 import {
   buildQuickStepperPresentation,
   formatFoodSourceLabel,
+  getPantryHint,
   resolveConfirmationItemIllustration,
   type ConfirmationIllustrationResolvers,
 } from '../lib/confirmationPresentation';
@@ -91,6 +92,7 @@ export const ConfirmationItemRow = React.memo(function ConfirmationItemRow({
   const isAiEstimate =
     !isPotRow &&
     (row.source === 'ai_estimate' || row.flags.includes('ai_estimate'));
+  const pantryHint = getPantryHint(row);
   const isLowConf = row.flags.includes('low_confidence');
 
   const stepper = useMemo(
@@ -402,8 +404,9 @@ export const ConfirmationItemRow = React.memo(function ConfirmationItemRow({
         </Pressable>
 
         {/* Hàng cờ cảnh báo (chỉ hiển thị khi thực sự có cờ) */}
-        {isAiEstimate || isLowConf ? (
+        {pantryHint || isAiEstimate || isLowConf ? (
           <View style={styles.flagRow}>
+            {pantryHint ? <Text style={styles.pantryBadge}>{pantryHint}</Text> : null}
             {isAiEstimate ? (
               <View style={styles.aiPill}>
                 <Text
@@ -639,7 +642,7 @@ export const ConfirmationItemRow = React.memo(function ConfirmationItemRow({
                             disabled={disabled}
                             onPress={() => onPickCandidate(row.localId, cand)}
                             accessibilityRole="button"
-                            accessibilityLabel={`Chọn ${cand.name_vi}, ${Math.round(cand.per_100g.kcal)} kcal trên 100 gam`}
+                            accessibilityLabel={`Chọn ${cand.name_vi}, ${Math.round(cand.per_100g.kcal)} kcal trên 100 gam${cand.in_pantry ? ', trong Tủ đồ' : ''}`}
                             accessibilityState={{ selected, disabled }}
                           >
                             <Text
@@ -651,7 +654,7 @@ export const ConfirmationItemRow = React.memo(function ConfirmationItemRow({
                               numberOfLines={1}
                               maxFontSizeMultiplier={FONT_SCALE_CAPS.tight}
                             >
-                              {cand.name_vi} · {Math.round(cand.per_100g.kcal)}
+                              {cand.name_vi} · {Math.round(cand.per_100g.kcal)}{cand.in_pantry ? ' · Trong Tủ đồ' : ''}
                             </Text>
                           </Pressable>
                         );
@@ -678,6 +681,7 @@ export const ConfirmationItemRow = React.memo(function ConfirmationItemRow({
 });
 
 const styles = StyleSheet.create({
+  pantryBadge: { color: COLORS.forest, fontWeight: '700', fontSize: 12 },
   rowRoot: {
     backgroundColor: COLORS.surface,
   },

@@ -7,8 +7,21 @@
  * - KHÔNG thay đổi công thức dinh dưỡng (`nutrition.ts`) hay logic nghiệp vụ (`confirmation.ts`).
  */
 import type { FoodSource, FoodState, ItemFlag } from '../shared/schemas/domain';
-import type { NutritionMacros, ParseIntent } from '../shared/schemas/parse';
+import type { FoodCandidate, NutritionMacros, ParseIntent } from '../shared/schemas/parse';
 import type { AvailableIllustrationId } from '../assets/illustrationResolver';
+
+export function getPantryHint(row: {
+  potId: string | null;
+  isOilSuggestion: boolean;
+  selectedFoodId: string | null;
+  candidates: ReadonlyArray<Pick<FoodCandidate, 'food_id' | 'in_pantry'>>;
+}): string | null {
+  if (row.potId || row.isOilSuggestion) return null;
+  if (row.candidates.some((item) => item.food_id === row.selectedFoodId && item.in_pantry)) {
+    return 'Trong Tủ đồ';
+  }
+  return row.candidates.slice(0, 3).some((item) => item.in_pantry) ? 'Có gợi ý trong Tủ đồ' : null;
+}
 
 export type ConfirmationMode = 'skeleton' | 'meal' | 'eat_from_pot' | 'cook';
 

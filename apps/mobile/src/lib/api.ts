@@ -3,6 +3,7 @@ import * as Crypto from 'expo-crypto';
 import { supabase } from './supabase';
 import {
   ParseResponseSchema,
+  type FoodCandidate,
   type ParseHint,
   type ParseResponse,
 } from '../shared/schemas/parse';
@@ -17,22 +18,29 @@ import type {
   MealLog,
   MealLogItem,
   MealSlot,
+  PantryItem,
+  PantryStore,
   Pot,
   PotIngredient,
   PotStatus,
   Profile,
   Sex,
 } from '../shared/schemas/domain';
-import type {
-  CommitCustomFoodInput,
-  CommitCustomFoodPayload,
-  CommitMealItemInput,
-  CommitMealPayload,
-  CommitPotIngredientInput,
-  CommitPotPayload,
-  CommitPotResult,
+import {
+  CommitPantryResultSchema,
+  type CommitCustomFoodInput,
+  type CommitCustomFoodPayload,
+  type CommitMealItemInput,
+  type CommitMealPayload,
+  type CommitPantryItemInput,
+  type CommitPantryPayload,
+  type CommitPantryResult,
+  type CommitPotIngredientInput,
+  type CommitPotPayload,
+  type CommitPotResult,
 } from '../shared/schemas/rpc';
 import { round1, sumNutrition } from '../shared/nutrition';
+import { vnNorm } from '../shared/units';
 
 const SUPABASE_URL = (process.env.EXPO_PUBLIC_SUPABASE_URL ?? '').replace(/\/+$/, '');
 const SUPABASE_ANON_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? '';
@@ -92,6 +100,32 @@ export interface PotWithIngredients extends Pot {
   pot_ingredients: PotIngredient[];
 }
 
+export interface PantryFoodInfo {
+  id: string;
+  name_vi: string;
+  state: FoodState;
+  kcal_per_100g: number;
+  protein_per_100g: number;
+  carb_per_100g: number;
+  fat_per_100g: number;
+  edible_ratio: number;
+  cooked_yield_factor: number | null;
+  source: FoodSource;
+}
+
+export interface PantryItemWithFood extends PantryItem {
+  food: PantryFoodInfo | null;
+}
+
+export interface CommitPantryItemDraft {
+  clientId?: string;
+  foodId: string;
+  rawLabel?: string | null;
+  purchasedGrams?: number | null;
+  purchasedAt?: string | null;
+  learnReceiptAlias?: boolean;
+}
+
 export interface ProfileUpsertInput {
   display_name?: string | null;
   sex: Sex | null;
@@ -107,7 +141,51 @@ export interface ProfileUpsertInput {
   target_overridden: boolean;
   portion_prefs: { bat_com_g: number; [key: string]: number };
   default_oil_g: number;
+  reminder_times?: string[];
   tz?: string;
+}
+
+export class ApiRequestError extends Error {
+  readonly status?: number;
+  readonly isNetworkError: boolean;
+  readonly isRetryable: boolean;
+
+  constructor(
+    message: string,
+    opts: { status?: number; isNetworkError?: boolean; isRetryable?: boolean } = {},
+  ) {
+    super(message);
+    this.name = 'ApiRequestError';
+    this.status = opts.status;
+    this.isNetworkError = Boolean(opts.isNetworkError);
+    this.isRetryable = Boolean(opts.isRetryable);
+  }
+}
+
+/**
+ * Nhận diện lỗi do mất mạng / timeout / fetch thất bại để chuyển sang hàng đợi offline.
+ */
+export function isNetworkFailureError(err: unknown): boolean {
+  if (err instanceof ApiRequestError) {
+    return err.isNetworkError;
+  }
+  if (!err || typeof err !== 'object') return false;
+  const msg = String((err as { message?: unknown }).message ?? '').toLowerCase();
+  const name = String((err as { name?: unknown }).name ?? '').toLowerCase();
+  return (
+    name === 'aborterror' ||
+    msg.includes('network request failed') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('network error') ||
+    msg.includes('networkerror') ||
+    msg.includes('timed out') ||
+    msg.includes('timeout') ||
+    msg.includes('internet connection') ||
+    msg.includes('unable to resolve host') ||
+    msg.includes('socket') ||
+    msg.includes('econn') ||
+    msg.includes('offline')
+  );
 }
 
 function pad2(n: number): string {
@@ -231,6 +309,9 @@ export async function upsertUserProfile(
     target_overridden: input.target_overridden,
     portion_prefs: input.portion_prefs,
     default_oil_g: round1(input.default_oil_g),
+    ...(input.reminder_times !== undefined
+      ? { reminder_times: input.reminder_times }
+      : {}),
     tz: input.tz ?? DEFAULT_TZ,
   };
 
@@ -249,6 +330,27 @@ export async function upsertUserProfile(
   return saved;
 }
 
+interface RequestSession {
+  expectedUserId?: string;
+  signal?: AbortSignal;
+}
+
+interface ParseOptions extends RequestSession {
+  idempotencyKey?: string;
+}
+
+async function getRequestToken(expectedUserId?: string): Promise<string> {
+  const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
+  const accessToken = sessionData.session?.access_token;
+  if (sessionErr || !accessToken || (expectedUserId && sessionData.session?.user.id !== expectedUserId)) {
+    throw new ApiRequestError(
+      'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
+      { status: 401, isNetworkError: false, isRetryable: false },
+    );
+  }
+  return accessToken;
+}
+
 async function callParseEndpoint(
   input:
     | { kind: 'text'; text: string }
@@ -256,29 +358,33 @@ async function callParseEndpoint(
     | { kind: 'image'; media_b64: string; mime: 'image/jpeg' | 'image/png' | 'image/webp' },
   tz = DEFAULT_TZ,
   hint: ParseHint = 'auto',
+  options?: ParseOptions,
 ): Promise<ParseResponse> {
-  const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
-  const accessToken = sessionData.session?.access_token;
-  if (sessionErr || !accessToken) {
-    throw new Error('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+  const accessToken = await getRequestToken(options?.expectedUserId);
+  const key = options?.idempotencyKey ?? createClientUuid();
+  let resp: Response;
+  try {
+    resp = await fetch(`${SUPABASE_URL}/functions/v1/parse`, {
+      method: 'POST',
+      signal: options?.signal,
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        apikey: SUPABASE_ANON_KEY,
+        'Content-Type': 'application/json',
+        'Idempotency-Key': key,
+      },
+      body: JSON.stringify({
+        input,
+        hint,
+        client_time: getVietnamIsoNow(),
+        tz,
+      }),
+    });
+  } catch (err) {
+    const msg =
+      err instanceof Error ? err.message : 'Không có kết nối mạng tới máy chủ.';
+    throw new ApiRequestError(msg, { isNetworkError: true, isRetryable: true });
   }
-
-  const idempotencyKey = createClientUuid();
-  const resp = await fetch(`${SUPABASE_URL}/functions/v1/parse`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      apikey: SUPABASE_ANON_KEY,
-      'Content-Type': 'application/json',
-      'Idempotency-Key': idempotencyKey,
-    },
-    body: JSON.stringify({
-      input,
-      hint,
-      client_time: getVietnamIsoNow(),
-      tz,
-    }),
-  });
 
   const rawText = await resp.text();
   let json: unknown = null;
@@ -292,12 +398,21 @@ async function callParseEndpoint(
     const errMsg =
       (json as { error?: { message?: string } } | null)?.error?.message ??
       `Máy chủ trả lỗi HTTP ${resp.status}`;
-    throw new Error(errMsg);
+    const isRetryable = resp.status >= 500 || resp.status === 429 || resp.status === 408;
+    throw new ApiRequestError(errMsg, {
+      status: resp.status,
+      isNetworkError: false,
+      isRetryable,
+    });
   }
 
   const parsed = ParseResponseSchema.safeParse(json);
   if (!parsed.success) {
-    throw new Error('Phản hồi từ AI không đúng định dạng hợp đồng.');
+    throw new ApiRequestError('Phản hồi từ AI không đúng định dạng hợp đồng.', {
+      status: resp.status,
+      isNetworkError: false,
+      isRetryable: false,
+    });
   }
   return parsed.data;
 }
@@ -308,12 +423,18 @@ async function callParseEndpoint(
 export async function parseTextMeal(
   text: string,
   tz = DEFAULT_TZ,
+  options?: ParseOptions,
 ): Promise<ParseResponse> {
   const trimmed = text.trim();
   if (!trimmed) {
     throw new Error('Vui lòng nhập nội dung bữa ăn.');
   }
-  return callParseEndpoint({ kind: 'text', text: trimmed }, tz, 'auto');
+  return callParseEndpoint(
+    { kind: 'text', text: trimmed },
+    tz,
+    'auto',
+    options,
+  );
 }
 
 /**
@@ -323,11 +444,17 @@ export async function parseAudioMeal(
   mediaBase64: string,
   mime: 'audio/mp4' | 'audio/m4a' = 'audio/mp4',
   tz = DEFAULT_TZ,
+  options?: ParseOptions,
 ): Promise<ParseResponse> {
   if (!mediaBase64) {
     throw new Error('Dữ liệu ghi âm trống.');
   }
-  return callParseEndpoint({ kind: 'audio', media_b64: mediaBase64, mime }, tz, 'auto');
+  return callParseEndpoint(
+    { kind: 'audio', media_b64: mediaBase64, mime },
+    tz,
+    'auto',
+    options,
+  );
 }
 
 /**
@@ -337,11 +464,99 @@ export async function parseImageLabel(
   mediaBase64: string,
   mime: 'image/jpeg' | 'image/png' | 'image/webp' = 'image/jpeg',
   tz = DEFAULT_TZ,
+  options?: ParseOptions,
 ): Promise<ParseResponse> {
   if (!mediaBase64) {
     throw new Error('Dữ liệu ảnh trống.');
   }
-  return callParseEndpoint({ kind: 'image', media_b64: mediaBase64, mime }, tz, 'label');
+  return callParseEndpoint(
+    { kind: 'image', media_b64: mediaBase64, mime },
+    tz,
+    'label',
+    options,
+  );
+}
+
+/**
+ * Gọi Edge Function POST /functions/v1/parse cho ảnh tem cân / hóa đơn (hint = 'receipt', kèm Idempotency-Key UUID).
+ */
+export async function parseImageReceipt(
+  mediaBase64: string,
+  mime: 'image/jpeg' | 'image/png' | 'image/webp' = 'image/jpeg',
+  tz = DEFAULT_TZ,
+  options?: ParseOptions,
+): Promise<ParseResponse> {
+  if (!mediaBase64) {
+    throw new Error('Dữ liệu ảnh trống.');
+  }
+  return callParseEndpoint(
+    { kind: 'image', media_b64: mediaBase64, mime },
+    tz,
+    'receipt',
+    options,
+  );
+}
+
+/**
+ * Tạo payload CommitMealPayload chuẩn mang p_client_id UUID cố định để chống trùng khi đồng bộ offline.
+ */
+export function buildCommitMealPayload(params: {
+  inputKind: MealInputKind;
+  transcript?: string | null;
+  wasEdited: boolean;
+  items: CommitMealItemInput[];
+  mealSlot?: MealSlot | null;
+  eatenAt?: string;
+  clientId?: string;
+}): CommitMealPayload {
+  return {
+    p_client_id: params.clientId ?? createClientUuid(),
+    p_eaten_at: params.eatenAt ?? getVietnamIsoNow(),
+    p_meal_slot: params.mealSlot ?? guessMealSlot(),
+    p_input_kind: params.inputKind,
+    p_transcript: params.transcript ?? null,
+    p_was_edited: params.wasEdited,
+    p_items: params.items,
+  };
+}
+
+/**
+ * Gửi nguyên CommitMealPayload lên RPC commit_meal (dùng chung cho online và Outbox worker).
+ */
+export async function submitCommitMealPayload(
+  payload: CommitMealPayload,
+  session?: RequestSession,
+): Promise<CommitMealResult> {
+  let result: Awaited<ReturnType<typeof supabase.rpc>>;
+  try {
+    const request = supabase.rpc('commit_meal', payload);
+    if (session?.expectedUserId) {
+      const token = await getRequestToken(session.expectedUserId);
+      request.setHeader('Authorization', `Bearer ${token}`);
+    }
+    if (session?.signal) request.abortSignal(session.signal);
+    result = await request;
+  } catch (err) {
+    if (err instanceof ApiRequestError) throw err;
+    const msg = err instanceof Error ? err.message : 'Lỗi kết nối khi lưu bữa ăn.';
+    throw new ApiRequestError(msg, { isNetworkError: true, isRetryable: true });
+  }
+
+  const { data, error, status } = result;
+  if (error) {
+    const isNet = isNetworkFailureError(error);
+    const statusNum = typeof status === 'number' && status > 0 ? status : undefined;
+    const isRetryable =
+      isNet ||
+      (statusNum !== undefined &&
+        (statusNum >= 500 || statusNum === 429 || statusNum === 408));
+    throw new ApiRequestError(`Lưu bữa ăn thất bại: ${error.message}`, {
+      status: statusNum,
+      isNetworkError: isNet,
+      isRetryable,
+    });
+  }
+  return data as CommitMealResult;
 }
 
 /**
@@ -356,21 +571,8 @@ export async function commitMealRpc(params: {
   eatenAt?: string;
   clientId?: string;
 }): Promise<CommitMealResult> {
-  const payload: CommitMealPayload = {
-    p_client_id: params.clientId ?? createClientUuid(),
-    p_eaten_at: params.eatenAt ?? getVietnamIsoNow(),
-    p_meal_slot: params.mealSlot ?? guessMealSlot(),
-    p_input_kind: params.inputKind,
-    p_transcript: params.transcript ?? null,
-    p_was_edited: params.wasEdited,
-    p_items: params.items,
-  };
-
-  const { data, error } = await supabase.rpc('commit_meal', payload);
-  if (error) {
-    throw new Error(`Lưu bữa ăn thất bại: ${error.message}`);
-  }
-  return data as CommitMealResult;
+  const payload = buildCommitMealPayload(params);
+  return submitCommitMealPayload(payload);
 }
 
 /**
@@ -422,7 +624,340 @@ export async function commitCustomFoodRpc(params: {
   if (error) {
     throw new Error(`Lưu món riêng thất bại: ${error.message}`);
   }
+  invalidateFoodSearchCache();
   return data as CommitCustomFoodResult;
+}
+
+/**
+ * Gọi RPC commit_pantry (atomic, chống trùng từng dòng bằng client_id UUID riêng,
+ * tự động ghi food_aliases kind='receipt_abbrev' khi learn_receipt_alias = true).
+ */
+export async function commitPantryRpc(params: {
+  store?: PantryStore | null;
+  items: ReadonlyArray<CommitPantryItemDraft>;
+}): Promise<CommitPantryResult> {
+  if (params.items.length === 0) {
+    throw new Error('Cần ít nhất 1 nguyên liệu để lưu vào Tủ đồ.');
+  }
+
+  const pItems: CommitPantryItemInput[] = params.items.map((it) => {
+    const grams =
+      it.purchasedGrams !== undefined &&
+      it.purchasedGrams !== null &&
+      Number.isFinite(it.purchasedGrams) &&
+      it.purchasedGrams > 0
+        ? round1(it.purchasedGrams)
+        : null;
+
+    return {
+      client_id: it.clientId ?? createClientUuid(),
+      food_id: it.foodId,
+      raw_label: it.rawLabel?.trim() || null,
+      purchased_grams: grams,
+      purchased_at: it.purchasedAt ?? null,
+      learn_receipt_alias: Boolean(it.learnReceiptAlias),
+    };
+  });
+
+  const payload: CommitPantryPayload = {
+    p_store: params.store ?? null,
+    p_items: pItems,
+  };
+
+  const { data, error } = await supabase.rpc('commit_pantry', payload);
+  if (error) {
+    throw new Error(`Lưu vào Tủ đồ thất bại: ${error.message}`);
+  }
+
+  const parsed = CommitPantryResultSchema.safeParse(data);
+  if (parsed.success) {
+    return parsed.data;
+  }
+  return data as CommitPantryResult;
+}
+
+const PANTRY_SELECT_FIELDS = `
+  id, user_id, food_id, raw_label, purchased_grams, store, purchased_at,
+  archived, client_id, created_at,
+  foods (
+    id, name_vi, state, kcal_per_100g, protein_per_100g, carb_per_100g,
+    fat_per_100g, edible_ratio, cooked_yield_factor, source
+  )
+`;
+
+function mapPantryFoodRow(raw: unknown): PantryFoodInfo | null {
+  const row = Array.isArray(raw) ? raw[0] : raw;
+  if (!row || typeof row !== 'object') return null;
+  const obj = row as Record<string, unknown>;
+  if (!obj.id || !obj.name_vi) return null;
+
+  return {
+    id: String(obj.id),
+    name_vi: String(obj.name_vi),
+    state: (obj.state ?? 'raw') as FoodState,
+    kcal_per_100g: Number(obj.kcal_per_100g ?? 0),
+    protein_per_100g: Number(obj.protein_per_100g ?? 0),
+    carb_per_100g: Number(obj.carb_per_100g ?? 0),
+    fat_per_100g: Number(obj.fat_per_100g ?? 0),
+    edible_ratio: Number(obj.edible_ratio ?? 1),
+    cooked_yield_factor:
+      obj.cooked_yield_factor !== null && obj.cooked_yield_factor !== undefined
+        ? Number(obj.cooked_yield_factor)
+        : null,
+    source: (obj.source ?? 'vn_fct') as FoodSource,
+  };
+}
+
+function mapPantryItemRow(row: Record<string, unknown>): PantryItemWithFood {
+  return {
+    id: String(row.id),
+    user_id: String(row.user_id),
+    food_id: String(row.food_id),
+    raw_label: row.raw_label ? String(row.raw_label) : null,
+    purchased_grams:
+      row.purchased_grams !== null && row.purchased_grams !== undefined
+        ? Number(row.purchased_grams)
+        : null,
+    store: (row.store ?? null) as PantryStore | null,
+    purchased_at: String(row.purchased_at),
+    archived: Boolean(row.archived),
+    client_id: String(row.client_id),
+    created_at: row.created_at ? String(row.created_at) : undefined,
+    food: mapPantryFoodRow(row.foods),
+  };
+}
+
+/**
+ * Lấy danh sách nguyên liệu trong Tủ đồ (đang có & đã lưu trữ) kèm thông tin dinh dưỡng từ foods.
+ */
+export async function fetchPantryItems(userId: string): Promise<{
+  active: PantryItemWithFood[];
+  archived: PantryItemWithFood[];
+}> {
+  const [activeRes, archivedRes] = await Promise.all([
+    supabase
+      .from('pantry_items')
+      .select(PANTRY_SELECT_FIELDS)
+      .eq('user_id', userId)
+      .eq('archived', false)
+      .order('purchased_at', { ascending: false })
+      .limit(100),
+    supabase
+      .from('pantry_items')
+      .select(PANTRY_SELECT_FIELDS)
+      .eq('user_id', userId)
+      .eq('archived', true)
+      .order('purchased_at', { ascending: false })
+      .limit(30),
+  ]);
+
+  if (activeRes.error) {
+    throw new Error(`Không tải được Tủ đồ: ${activeRes.error.message}`);
+  }
+  if (archivedRes.error) {
+    throw new Error(`Không tải được mục đã lưu trữ: ${archivedRes.error.message}`);
+  }
+
+  return {
+    active: ((activeRes.data ?? []) as Array<Record<string, unknown>>).map(mapPantryItemRow),
+    archived: ((archivedRes.data ?? []) as Array<Record<string, unknown>>).map(mapPantryItemRow),
+  };
+}
+
+/**
+ * Đánh dấu đã hết (archived = true) hoặc khôi phục (archived = false) một mục trong Tủ đồ.
+ */
+export async function archivePantryItem(
+  pantryItemId: string,
+  archived = true,
+): Promise<PantryItemWithFood> {
+  const { data, error } = await supabase
+    .from('pantry_items')
+    .update({ archived })
+    .eq('id', pantryItemId)
+    .select(PANTRY_SELECT_FIELDS)
+    .single();
+
+  if (error) {
+    throw new Error(`Không cập nhật được mục Tủ đồ: ${error.message}`);
+  }
+  return mapPantryItemRow(data as Record<string, unknown>);
+}
+
+interface CachedFoodEntry {
+  nameNorm: string;
+  candidate: FoodCandidate;
+}
+
+const FOOD_SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
+let foodSearchCache: { loadedAt: number; entries: CachedFoodEntry[] } | null = null;
+let cachedDefaultOilFood: PantryFoodInfo | null | undefined = undefined;
+
+export function invalidateFoodSearchCache(): void {
+  foodSearchCache = null;
+}
+
+function mapFoodRowToCandidate(row: Record<string, unknown>, score = 0.8): FoodCandidate {
+  const cookedYield =
+    row.cooked_yield_factor !== null && row.cooked_yield_factor !== undefined
+      ? Number(row.cooked_yield_factor)
+      : null;
+
+  return {
+    food_id: String(row.id),
+    name_vi: String(row.name_vi),
+    state: (row.state ?? 'raw') as FoodState,
+    source: (row.source ?? 'vn_fct') as FoodSource,
+    score,
+    in_pantry: false,
+    is_custom: Boolean(row.owner_id),
+    cooked_yield_factor: cookedYield,
+    per_100g: {
+      kcal: Number(row.kcal_per_100g ?? 0),
+      protein_g: Number(row.protein_per_100g ?? 0),
+      carb_g: Number(row.carb_per_100g ?? 0),
+      fat_g: Number(row.fat_per_100g ?? 0),
+      edible_ratio: Number(row.edible_ratio ?? 1),
+      cooked_yield_factor: cookedYield,
+    },
+  };
+}
+
+async function ensureFoodSearchCache(): Promise<CachedFoodEntry[]> {
+  if (
+    foodSearchCache &&
+    Date.now() - foodSearchCache.loadedAt < FOOD_SEARCH_CACHE_TTL_MS
+  ) {
+    return foodSearchCache.entries;
+  }
+
+  const { data, error } = await supabase
+    .from('foods')
+    .select(
+      'id, owner_id, name_vi, name_norm, state, kcal_per_100g, protein_per_100g, carb_per_100g, fat_per_100g, edible_ratio, cooked_yield_factor, source',
+    )
+    .order('name_vi', { ascending: true })
+    .limit(400);
+
+  if (error) {
+    throw new Error(`Không tải được danh mục thực phẩm: ${error.message}`);
+  }
+
+  const entries: CachedFoodEntry[] = ((data ?? []) as Array<Record<string, unknown>>).map(
+    (row) => ({
+      nameNorm: row.name_norm ? String(row.name_norm) : vnNorm(String(row.name_vi ?? '')),
+      candidate: mapFoodRowToCandidate(row),
+    }),
+  );
+
+  foodSearchCache = { loadedAt: Date.now(), entries };
+  return entries;
+}
+
+/**
+ * Tìm nhanh thực phẩm trên bảng foods (ưu tiên lọc tức thì trên bộ nhớ đệm cục bộ,
+ * bổ sung truy vấn Supabase khi cần) để sửa các dòng viết tắt hóa đơn ngoài top 3.
+ */
+export async function searchFoodsLocalOrRemote(
+  query: string,
+  limit = 8,
+): Promise<FoodCandidate[]> {
+  const qNorm = vnNorm(query);
+  if (!qNorm) return [];
+
+  const tokens = qNorm.split(' ').filter(Boolean);
+  const scored: Array<{ rank: number; candidate: FoodCandidate }> = [];
+  const seen = new Set<string>();
+
+  try {
+    const entries = await ensureFoodSearchCache();
+    for (const entry of entries) {
+      const n = entry.nameNorm;
+      let rank = 0;
+      if (n === qNorm) {
+        rank = 100;
+      } else if (n.startsWith(qNorm)) {
+        rank = 85;
+      } else if (n.includes(qNorm)) {
+        rank = 70;
+      } else if (tokens.length > 1 && tokens.every((t) => n.includes(t))) {
+        rank = 55;
+      }
+      if (rank > 0) {
+        seen.add(entry.candidate.food_id);
+        scored.push({
+          rank: rank + (entry.candidate.state === 'raw' ? 2 : 0),
+          candidate: entry.candidate,
+        });
+      }
+    }
+  } catch {
+    // Rơi xuống truy vấn remote bên dưới nếu không tải được cache đầy đủ
+  }
+
+  if (scored.length < limit && qNorm.length >= 2) {
+    const { data, error } = await supabase
+      .from('foods')
+      .select(
+        'id, owner_id, name_vi, name_norm, state, kcal_per_100g, protein_per_100g, carb_per_100g, fat_per_100g, edible_ratio, cooked_yield_factor, source',
+      )
+      .ilike('name_norm', `%${qNorm}%`)
+      .limit(limit);
+
+    if (!error && data) {
+      for (const row of data as Array<Record<string, unknown>>) {
+        const id = String(row.id);
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const n = row.name_norm ? String(row.name_norm) : vnNorm(String(row.name_vi ?? ''));
+        const rank = n === qNorm ? 100 : n.startsWith(qNorm) ? 85 : 65;
+        scored.push({
+          rank,
+          candidate: mapFoodRowToCandidate(row),
+        });
+      }
+    }
+  }
+
+  scored.sort(
+    (a, b) =>
+      b.rank - a.rank || a.candidate.name_vi.localeCompare(b.candidate.name_vi, 'vi'),
+  );
+  return scored.slice(0, limit).map((s) => s.candidate);
+}
+
+/**
+ * Tra bản ghi Dầu ăn chuẩn từ bảng foods (dùng để chèn dòng dầu ăn gợi ý tất định khi Nấu Nồi từ Tủ đồ / Hóa đơn).
+ */
+export async function fetchDefaultOilFood(): Promise<PantryFoodInfo | null> {
+  if (cachedDefaultOilFood !== undefined) {
+    return cachedDefaultOilFood;
+  }
+
+  const { data } = await supabase
+    .from('foods')
+    .select(
+      'id, name_vi, state, kcal_per_100g, protein_per_100g, carb_per_100g, fat_per_100g, edible_ratio, cooked_yield_factor, source',
+    )
+    .in('name_norm', ['dau an thuc vat', 'dau an'])
+    .order('owner_id', { ascending: true, nullsFirst: true })
+    .limit(3);
+
+  let oilRow = mapPantryFoodRow(data?.[0]);
+  if (!oilRow) {
+    const { data: fallback } = await supabase
+      .from('foods')
+      .select(
+        'id, name_vi, state, kcal_per_100g, protein_per_100g, carb_per_100g, fat_per_100g, edible_ratio, cooked_yield_factor, source',
+      )
+      .ilike('name_norm', '%dau an%')
+      .order('owner_id', { ascending: true, nullsFirst: true })
+      .limit(1);
+    oilRow = mapPantryFoodRow(fallback?.[0]);
+  }
+
+  cachedDefaultOilFood = oilRow;
+  return oilRow;
 }
 
 function mapPotRow(row: Record<string, unknown>): PotWithIngredients {

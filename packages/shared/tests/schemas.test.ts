@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   CommitMealPayloadSchema,
   CommitPantryPayloadSchema,
+  CommitPantryResultSchema,
   CommitPotPayloadSchema,
   FoodCandidateSchema,
   LlmDecomposeDraftSchema,
@@ -251,5 +252,85 @@ describe('shared zod schemas', () => {
       ],
     });
     assert.equal(decomposeDraft.success, true);
+  });
+
+  it('validates M6 receipt ParseResponse, CommitPantryPayload with learn_receipt_alias, and CommitPantryResult', () => {
+    const receiptResp = ParseResponseSchema.safeParse({
+      request_id: '88888888-8888-4888-8888-888888888888',
+      intent: 'purchase',
+      store_detected: 'bhx',
+      items: [
+        {
+          raw_name: 'UC GA PHI LE',
+          qty: 0.456,
+          unit: 'kg',
+          grams: 456,
+          state: 'raw',
+          confidence: 0.94,
+          match: {
+            food_id: '11111111-1111-4111-8111-111111111111',
+            candidates: [
+              {
+                food_id: '11111111-1111-4111-8111-111111111111',
+                name_vi: 'Ức gà phi lê',
+                state: 'raw',
+                source: 'usda',
+                score: 0.036,
+                in_pantry: false,
+                is_custom: false,
+                per_100g: {
+                  kcal: 120,
+                  protein_g: 22.5,
+                  carb_g: 0,
+                  fat_g: 2.6,
+                  edible_ratio: 1,
+                },
+              },
+            ],
+          },
+          nutrition: { kcal: 547.2, protein_g: 102.6, carb_g: 0, fat_g: 11.9 },
+          flags: [],
+        },
+      ],
+      meta: {
+        model: 'gemini-flash',
+        escalated: true,
+        latency_ms: { llm: 1400, embed: 180, match: 70, total: 1700 },
+      },
+    });
+    assert.equal(receiptResp.success, true);
+
+    const pantryPayload = CommitPantryPayloadSchema.safeParse({
+      p_store: 'bhx',
+      p_items: [
+        {
+          client_id: '11111111-1111-4111-8111-111111111111',
+          food_id: '22222222-2222-4222-8222-222222222222',
+          raw_label: 'UC GA PHI LE',
+          purchased_grams: 456,
+          purchased_at: null,
+          learn_receipt_alias: true,
+        },
+      ],
+    });
+    assert.equal(pantryPayload.success, true);
+    if (pantryPayload.success) {
+      assert.equal(pantryPayload.data.p_items[0].learn_receipt_alias, true);
+    }
+
+    const pantryResult = CommitPantryResultSchema.safeParse({
+      inserted_count: 1,
+      deduplicated_count: 0,
+      aliases_learned: 1,
+      pantry_item_ids: ['33333333-3333-4333-8333-333333333333'],
+    });
+    assert.equal(pantryResult.success, true);
+
+    const badResult = CommitPantryResultSchema.safeParse({
+      inserted_count: -1,
+      deduplicated_count: 0,
+      aliases_learned: 0,
+    });
+    assert.equal(badResult.success, false);
   });
 });

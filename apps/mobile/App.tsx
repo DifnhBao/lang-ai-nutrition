@@ -14,6 +14,11 @@ import * as Linking from 'expo-linking';
 import type { Session } from '@supabase/supabase-js';
 import { handleAuthCallbackUrl } from './src/lib/auth';
 import { fetchUserProfile } from './src/lib/api';
+import {
+  subscribeToCaptureNotificationTaps,
+  syncDailyMealReminders,
+} from './src/lib/notifications';
+import { startOutboxWorker } from './src/lib/outbox';
 import { supabase } from './src/lib/supabase';
 import { useKeyboardHeight } from './src/lib/useKeyboardHeight';
 import type { Profile } from './src/shared/schemas/domain';
@@ -25,24 +30,52 @@ import { ConnectionCheckScreen } from './src/screens/ConnectionCheckScreen';
 import { DesignSystemPreviewScreen } from './src/screens/DesignSystemPreviewScreen';
 import { HomeScreen } from './src/screens/HomeScreen';
 import { LoginScreen } from './src/screens/LoginScreen';
+import { PantryScreen } from './src/screens/PantryScreen';
 import { PotsScreen } from './src/screens/PotsScreen';
 import { ProfileScreen } from './src/screens/ProfileScreen';
 
-// Cấu trúc tab thuần TypeScript (Quyết định D02 — không cài native navigation).
-// Hiện tại: 3 tab thực tế (Hôm nay | Nồi của tôi | Cá nhân). M6 sẽ bổ sung 'pantry' (Tủ đồ).
-type TabId = 'home' | 'pots' | 'profile';
+// Cấu trúc 4 tab thuần TypeScript (không cài native navigation): Hôm nay | Nồi | Tủ đồ | Hồ sơ.
+type TabId = 'home' | 'pots' | 'pantry' | 'profile';
 
 interface TabConfig {
   id: TabId;
   label: string;
-  icon: AppIconName;
+  icon: AppIconName | 'pantry';
 }
 
 const TABS: ReadonlyArray<TabConfig> = [
   { id: 'home', label: 'Hôm nay', icon: 'tab-home' },
   { id: 'pots', label: 'Nồi của tôi', icon: 'tab-pot' },
+  { id: 'pantry', label: 'Tủ đồ', icon: 'pantry' },
   { id: 'profile', label: 'Cá nhân', icon: 'tab-user' },
 ];
+
+function PantryIcon({ active }: { active: boolean }) {
+  const color = active ? COLORS.forest : COLORS.inkMuted;
+  return (
+    <View
+      style={[
+        styles.glyphPantryBox,
+        {
+          borderColor: color,
+          backgroundColor: active ? COLORS.brandSoft : 'transparent',
+        },
+      ]}
+    >
+      <View
+        style={[
+          styles.glyphPantryTopDoor,
+          { borderBottomColor: color },
+        ]}
+      >
+        <View style={[styles.glyphPantryHandle, { backgroundColor: color }]} />
+      </View>
+      <View style={styles.glyphPantryBottomDoor}>
+        <View style={[styles.glyphPantryHandle, { backgroundColor: color }]} />
+      </View>
+    </View>
+  );
+}
 
 class ErrorBoundary extends Component<
   { children: ReactNode },
@@ -77,10 +110,43 @@ export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [initializing, setInitializing] = useState(true);
 
+  useEffect(() => {
+    let mounted = true;
+    let authChanged = false;
+
+    void supabase.auth.getSession().then(({ data }) => {
+      if (mounted && !authChanged) {
+        setSession(data.session ?? null);
+        setInitializing(false);
+      }
+    });
+
+    const { data: authListener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      authChanged = true;
+      setInitializing(false);
+      setSession(nextSession ?? null);
+    });
+
+    const linkSub = Linking.addEventListener('url', ({ url }) => {
+      void handleAuthCallbackUrl(url);
+    });
+
+    return () => {
+      mounted = false;
+      authListener.subscription.unsubscribe();
+      linkSub.remove();
+    };
+  }, []);
+
+  return <SessionShell key={session?.user.id ?? 'signed-out'} session={session} initializing={initializing} />;
+}
+
+function SessionShell({ session, initializing }: { session: Session | null; initializing: boolean }) {
   const [activeTab, setActiveTab] = useState<TabId>('home');
   const [visitedTabs, setVisitedTabs] = useState<Record<TabId, boolean>>({
     home: true,
     pots: false,
+    pantry: false,
     profile: false,
   });
   const [showDebugScreen, setShowDebugScreen] = useState(false);
@@ -97,41 +163,14 @@ export default function App() {
   const [homeRefreshTick, setHomeRefreshTick] = useState(0);
   const [potsRefreshTick, setPotsRefreshTick] = useState(0);
   const [potsInitialToast, setPotsInitialToast] = useState<string | null>(null);
+  const [pantryRefreshTick, setPantryRefreshTick] = useState(0);
+  const [pantryInitialToast, setPantryInitialToast] = useState<string | null>(null);
+  const [captureFocusSignal, setCaptureFocusSignal] = useState(0);
+  const [notificationPending, setNotificationPending] = useState(false);
+  const [pantryModalOpen, setPantryModalOpen] = useState(false);
+  const [potsModalOpen, setPotsModalOpen] = useState(false);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
   const keyboardHeight = useKeyboardHeight();
-
-  useEffect(() => {
-    let mounted = true;
-
-    void supabase.auth.getSession().then(({ data }) => {
-      if (mounted) {
-        setSession(data.session ?? null);
-        setInitializing(false);
-      }
-    });
-
-    const { data: authListener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      setSession(nextSession ?? null);
-      if (!nextSession) {
-        setProfile(null);
-        setProfileLoaded(false);
-        setProfileError(null);
-        setActiveTab('home');
-        setVisitedTabs({ home: true, pots: false, profile: false });
-        setShowDebugScreen(false);
-        setShowDesignPreview(false);
-      }
-    });
-
-    const linkSub = Linking.addEventListener('url', ({ url }) => {
-      void handleAuthCallbackUrl(url);
-    });
-
-    return () => {
-      mounted = false;
-      authListener.subscription.unsubscribe();
-      linkSub.remove();
-    };
-  }, []);
 
   const loadProfile = useCallback(async (userId: string) => {
     setProfileError(null);
@@ -160,6 +199,34 @@ export default function App() {
       void loadProfile(session.user.id);
     }
   }, [session?.user?.id, loadProfile]);
+  // Chạy nền SQLite Outbox worker (lắng nghe NetInfo + AppState) khi đã đăng nhập
+  useEffect(() => {
+    const uid = session?.user?.id;
+    if (!uid) return;
+    return startOutboxWorker(uid);
+  }, [session?.user?.id]);
+
+  // Đồng bộ lịch nhắc hằng ngày âm thầm nếu thiết bị đã cấp quyền thông báo
+  useEffect(() => {
+    if (!session?.user?.id || !profileLoaded || !profile) return;
+    void syncDailyMealReminders(profile.reminder_times ?? [], {
+      promptPermission: false,
+    }).catch(() => undefined);
+  }, [session?.user?.id, profileLoaded, profile]);
+
+  // Khi chạm vào thông báo nhắc giờ ăn -> chuyển thẳng về tab Hôm nay & focus CaptureBar
+  useEffect(() => {
+    if (!session?.user?.id) return;
+    return subscribeToCaptureNotificationTaps(() => setNotificationPending(true));
+  }, [session?.user?.id]);
+
+  useEffect(() => {
+    if (!notificationPending || pantryModalOpen || potsModalOpen || profileModalOpen || showDesignPreview) return;
+    setNotificationPending(false);
+    setShowDebugScreen(false);
+    switchTab('home');
+    setCaptureFocusSignal((value) => value + 1);
+  }, [notificationPending, pantryModalOpen, potsModalOpen, profileModalOpen, showDesignPreview, switchTab]);
 
   const handlePotCreated = useCallback(
     (info: { potName: string; defaultOilUpdated: boolean }) => {
@@ -184,6 +251,45 @@ export default function App() {
   const handleMealLoggedFromPot = useCallback(() => {
     setHomeRefreshTick((n) => n + 1);
   }, []);
+
+  const handlePantrySavedFromHome = useCallback(
+    (info: { insertedCount: number; aliasesLearned: number }) => {
+      setPantryRefreshTick((n) => n + 1);
+      const aliasNote =
+        info.aliasesLearned > 0
+          ? ` · Đã nhớ ${info.aliasesLearned} viết tắt`
+          : '';
+      setPantryInitialToast(
+        `Đã thêm ${info.insertedCount} món vào Tủ đồ${aliasNote}`,
+      );
+      switchTab('pantry');
+    },
+    [switchTab],
+  );
+
+  const handleMealLoggedFromPantry = useCallback(() => {
+    setHomeRefreshTick((n) => n + 1);
+  }, []);
+
+  const handleCustomFoodSaved = useCallback(() => {
+    setHomeRefreshTick((n) => n + 1);
+  }, []);
+
+  const handleClearPotsInitialToast = useCallback(() => {
+    setPotsInitialToast(null);
+  }, []);
+
+  const handleClearPantryInitialToast = useCallback(() => {
+    setPantryInitialToast(null);
+  }, []);
+
+  const handleGoToHome = useCallback(() => {
+    switchTab('home');
+  }, [switchTab]);
+
+  const handleGoToProfile = useCallback(() => {
+    switchTab('profile');
+  }, [switchTab]);
 
   const topInset = Platform.OS === 'android' ? (RNStatusBar.currentHeight ?? 24) : 44;
 
@@ -219,10 +325,12 @@ export default function App() {
                   profileLoaded={profileLoaded}
                   profileError={profileError}
                   refreshTick={homeRefreshTick}
-                  onGoToProfile={() => switchTab('profile')}
+                  captureFocusSignal={captureFocusSignal}
                   onRetryProfile={handleRetryProfile}
+                  onGoToProfile={handleGoToProfile}
                   onPotCreated={handlePotCreated}
                   onPotConsumed={handlePotConsumed}
+                  onPantrySaved={handlePantrySavedFromHome}
                 />
               </View>
 
@@ -231,12 +339,34 @@ export default function App() {
                   style={[styles.tabPane, activeTab !== 'pots' && styles.tabPaneHidden]}
                 >
                   <PotsScreen
+                    onModalChange={setPotsModalOpen}
                     userId={session.user.id}
                     refreshTick={potsRefreshTick}
                     initialToast={potsInitialToast}
-                    onClearInitialToast={() => setPotsInitialToast(null)}
+                    onClearInitialToast={handleClearPotsInitialToast}
                     onMealLoggedFromPot={handleMealLoggedFromPot}
-                    onGoToHome={() => switchTab('home')}
+                    onGoToHome={handleGoToHome}
+                  />
+                </View>
+              ) : null}
+
+              {visitedTabs.pantry ? (
+                <View
+                  style={[
+                    styles.tabPane,
+                    activeTab !== 'pantry' && styles.tabPaneHidden,
+                  ]}
+                >
+                  <PantryScreen
+                    onModalChange={setPantryModalOpen}
+                    userId={session.user.id}
+                    profile={profile}
+                    refreshTick={pantryRefreshTick}
+                    initialToast={pantryInitialToast}
+                    onClearInitialToast={handleClearPantryInitialToast}
+                    onPotCreated={handlePotCreated}
+                    onMealLoggedFromPantry={handleMealLoggedFromPantry}
+                    onCustomFoodSaved={handleCustomFoodSaved}
                   />
                 </View>
               ) : null}
@@ -249,6 +379,7 @@ export default function App() {
                   ]}
                 >
                   <ProfileScreen
+                    onModalChange={setProfileModalOpen}
                     userId={session.user.id}
                     userEmail={session.user.email ?? session.user.id}
                     profile={profile}
@@ -257,7 +388,10 @@ export default function App() {
                       setProfileError(null);
                       setProfileLoaded(true);
                     }}
-                    onOpenDebug={() => setShowDebugScreen(true)}
+                    onOpenDebug={() => {
+                      setCaptureFocusSignal(0);
+                      setShowDebugScreen(true);
+                    }}
                   />
                 </View>
               ) : null}
@@ -286,12 +420,14 @@ export default function App() {
                           active && styles.tabIconPillActive,
                         ]}
                       >
-                        <AppIcon
-                          name={tab.icon}
-                          size={22}
-                          active={active}
-                          color={active ? COLORS.forest : COLORS.inkMuted}
-                        />
+                        {tab.icon === 'pantry' ? <PantryIcon active={active} /> : (
+                          <AppIcon
+                            name={tab.icon}
+                            size={22}
+                            active={active}
+                            color={active ? COLORS.forest : COLORS.inkMuted}
+                          />
+                        )}
                       </View>
                       <Text
                         style={[styles.tabLabel, active && styles.tabLabelActive]}
@@ -361,6 +497,29 @@ const styles = StyleSheet.create({
     borderRadius: RADII.pill,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  glyphPantryBox: {
+    width: 14,
+    height: 17,
+    borderRadius: 3,
+    borderWidth: 1.8,
+    overflow: 'hidden',
+  },
+  glyphPantryTopDoor: {
+    height: 6,
+    borderBottomWidth: 1.5,
+    justifyContent: 'center',
+    paddingLeft: 2,
+  },
+  glyphPantryBottomDoor: {
+    flex: 1,
+    justifyContent: 'center',
+    paddingLeft: 2,
+  },
+  glyphPantryHandle: {
+    width: 1.8,
+    height: 3.5,
+    borderRadius: 1,
   },
   tabIconPillActive: {
     backgroundColor: COLORS.sageSoft,

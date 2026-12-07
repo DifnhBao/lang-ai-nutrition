@@ -25,8 +25,10 @@ interface LabelConfirmCardProps {
   parseResult: ParseResponse | null;
   imageUri?: string | null;
   saving: boolean;
+  saveError?: string | null;
   onCancel: () => void;
   onSave: (food: CommitCustomFoodInput) => void;
+  onSubmitEval?: (expected: Record<string, unknown>) => Promise<void>;
 }
 
 function parseNumericInput(raw: string): number | null {
@@ -53,9 +55,11 @@ export function LabelConfirmCard({
   loading = false,
   parseResult,
   imageUri,
-  saving,
+  saving: savingToDatabase,
+  saveError,
   onCancel,
   onSave,
+  onSubmitEval,
 }: LabelConfirmCardProps) {
   const [productName, setProductName] = useState('');
   const [brand, setBrand] = useState('');
@@ -67,6 +71,11 @@ export function LabelConfirmCard({
   const [carbText, setCarbText] = useState('');
   const [fatText, setFatText] = useState('');
   const [validationErr, setValidationErr] = useState<string | null>(null);
+  const [evalStatus, setEvalStatus] = useState<'idle' | 'submitting' | 'sent'>('idle');
+  const evalBusyRef = useRef(false);
+  const saving = savingToDatabase || evalStatus === 'submitting';
+  const close = () => { if (!saving && !evalBusyRef.current) onCancel(); };
+  const [evalError, setEvalError] = useState<string | null>(null);
 
   const keyboardHeight = useKeyboardHeight();
   const pulseAnim = useRef(new Animated.Value(0.45)).current;
@@ -109,6 +118,8 @@ export function LabelConfirmCard({
       setCarbText(fmtInputNum(label.carb_g));
       setFatText(fmtInputNum(label.fat_g));
       setValidationErr(null);
+      setEvalStatus('idle');
+      setEvalError(null);
     } else {
       setProductName('');
       setBrand('');
@@ -120,6 +131,8 @@ export function LabelConfirmCard({
       setCarbText('');
       setFatText('');
       setValidationErr(null);
+      setEvalStatus('idle');
+      setEvalError(null);
     }
   }, [label]);
 
@@ -183,7 +196,37 @@ export function LabelConfirmCard({
     };
   }, [per100gPreview, parsedValues.serving_size_g, servingLabel]);
 
+  const handleSubmitEvalPress = async () => {
+    if (!onSubmitEval || !parseResult || evalStatus !== 'idle' || saving || evalBusyRef.current) return;
+    evalBusyRef.current = true;
+    setEvalError(null);
+    setEvalStatus('submitting');
+    try {
+      const expected: Record<string, unknown> = {
+        intent: 'label',
+        product_name: productName.trim() || label?.product_name || '',
+        brand: brand.trim() || null,
+        basis,
+        serving_size_g: parsedValues.serving_size_g,
+        serving_label: servingLabel.trim() || null,
+        kcal: parsedValues.kcal,
+        protein_g: parsedValues.protein_g,
+        carb_g: parsedValues.carb_g,
+        fat_g: parsedValues.fat_g,
+        per_100g: per100gPreview,
+      };
+      await onSubmitEval(expected);
+      setEvalStatus('sent');
+    } catch (err) {
+      setEvalStatus('idle');
+      setEvalError(err instanceof Error ? err.message : 'Không gửi được mẫu eval.');
+    } finally {
+      evalBusyRef.current = false;
+    }
+  };
+
   const handleSubmit = () => {
+    if (saving || evalBusyRef.current) return;
     const cleanName = productName.trim();
     if (!cleanName) {
       setValidationErr('Vui lòng nhập tên sản phẩm.');
@@ -251,7 +294,7 @@ export function LabelConfirmCard({
       animationType="slide"
       transparent
       statusBarTranslucent
-      onRequestClose={onCancel}
+      onRequestClose={close}
     >
       <KeyboardAvoidingView
         style={[
@@ -294,7 +337,7 @@ export function LabelConfirmCard({
             <Pressable
               style={styles.closeBtn}
               disabled={saving}
-              onPress={onCancel}
+              onPress={close}
               accessibilityLabel="Đóng thẻ xác nhận nhãn"
             >
               <Text style={styles.closeBtnText}>✕</Text>
@@ -558,12 +601,47 @@ export function LabelConfirmCard({
                   ) : null}
                 </View>
 
-                {validationErr ? (
+                {validationErr || saveError ? (
                   <View style={styles.errorBox}>
-                    <Text style={styles.errorText}>{validationErr}</Text>
+                    <Text style={styles.errorText}>{validationErr ?? saveError}</Text>
                   </View>
                 ) : null}
               </ScrollView>
+
+              {/* Nút opt-in "Đưa vào bộ eval" */}
+              {onSubmitEval && parseResult ? (
+                <View style={styles.evalWrap}>
+                  <Pressable
+                    style={({ pressed }) => [
+                      styles.evalBtn,
+                      evalStatus === 'sent' && styles.evalBtnSent,
+                      pressed && evalStatus === 'idle' && styles.pressed,
+                    ]}
+                    disabled={evalStatus !== 'idle' || saving}
+                    onPress={() => void handleSubmitEvalPress()}
+                  >
+                    {evalStatus === 'submitting' ? (
+                      <ActivityIndicator size="small" color={COLORS.inkSecondary} />
+                    ) : (
+                      <Text
+                        style={[
+                          styles.evalBtnText,
+                          evalStatus === 'sent' && styles.evalBtnTextSent,
+                        ]}
+                      >
+                        {evalStatus === 'sent'
+                          ? '✓ Đã gửi vào bộ eval'
+                          : 'Đưa vào bộ eval'}
+                      </Text>
+                    )}
+                  </Pressable>
+                  {evalError ? (
+                    <Text style={styles.evalErrText} numberOfLines={2}>
+                      {evalError}
+                    </Text>
+                  ) : null}
+                </View>
+              ) : null}
 
               {/* Vùng nút hành động dưới cùng (ngón cái) */}
               <View style={styles.footer}>
@@ -573,7 +651,7 @@ export function LabelConfirmCard({
                     pressed && styles.pressed,
                   ]}
                   disabled={saving}
-                  onPress={onCancel}
+                  onPress={close}
                 >
                   <Text style={styles.cancelBtnText}>Hủy</Text>
                 </Pressable>
@@ -1023,5 +1101,44 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.82,
+  },
+  evalWrap: {
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingTop: 8,
+    paddingBottom: 6,
+    backgroundColor: COLORS.surface,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+    gap: 4,
+  },
+  evalBtn: {
+    minHeight: 36,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong,
+    backgroundColor: COLORS.surfaceSubtle,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  evalBtnSent: {
+    backgroundColor: COLORS.brandSoft,
+    borderColor: COLORS.brandBorder,
+  },
+  evalBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.inkSecondary,
+  },
+  evalBtnTextSent: {
+    color: COLORS.brandDark,
+  },
+  evalErrText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: COLORS.danger,
+    textAlign: 'center',
   },
 });

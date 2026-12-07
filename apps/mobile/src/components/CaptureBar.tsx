@@ -26,6 +26,7 @@ interface CaptureBarProps {
   voiceActive?: boolean;
   /** Tăng số này để mở thẳng chế độ nhập chữ (giữ nguyên draft) từ VoiceRecordingSheet */
   openTextSignal?: number;
+  focusSignal?: number;
   onSubmitText: (text: string) => Promise<boolean>;
   onStartVoice: () => void;
   onOpenCamera: () => void;
@@ -43,6 +44,7 @@ export function CaptureBar({
   loading,
   voiceActive = false,
   openTextSignal = 0,
+  focusSignal = 0,
   onSubmitText,
   onStartVoice,
   onOpenCamera,
@@ -56,26 +58,42 @@ export function CaptureBar({
   const trimmedText = text.trim();
   const hasText = trimmedText.length > 0;
   const isLocked = loading || voiceActive;
+  const requestFocusRef = useRef(false);
+  const seenFocusSignal = useRef(0);
+  useEffect(() => {
+    if (focusSignal === seenFocusSignal.current) return;
+    seenFocusSignal.current = focusSignal;
+    if (focusSignal > 0 && !isLocked) {
+      requestFocusRef.current = true;
+      setIsTextMode(true);
+      inputRef.current?.focus();
+    }
+  }, [focusSignal, isLocked]);
+
   const canSendText = hasText && !isLocked;
 
   // Khi người dùng bấm "Hoặc nhập bằng văn bản" trong VoiceRecordingSheet -> mở ô gõ giữ nguyên draft
   useEffect(() => {
     if (openTextSignal !== lastOpenTextSignalRef.current && !isLocked) {
       lastOpenTextSignalRef.current = openTextSignal;
+      requestFocusRef.current = true;
       setIsTextMode(true);
     }
   }, [openTextSignal, isLocked]);
 
   useEffect(() => {
-    if (!isTextMode) return;
+    if (isLocked) requestFocusRef.current = false;
+    if (!isTextMode || !requestFocusRef.current) return;
     const timer = setTimeout(() => {
+      requestFocusRef.current = false;
       inputRef.current?.focus();
     }, 60);
     return () => clearTimeout(timer);
-  }, [isTextMode]);
+  }, [isTextMode, isLocked]);
 
   const handleOpenTextMode = () => {
     if (isLocked) return;
+    requestFocusRef.current = true;
     setIsTextMode(true);
   };
 
@@ -141,7 +159,7 @@ export function CaptureBar({
             disabled={isLocked}
             onPress={handleOpenCameraPress}
             accessibilityRole="button"
-            accessibilityLabel="Chụp ảnh nhãn dinh dưỡng"
+            accessibilityLabel="Chụp nhãn dinh dưỡng hoặc hóa đơn"
           >
             <AppIcon name="camera" size={20} color={COLORS.inkSecondary} />
           </Pressable>
@@ -250,7 +268,7 @@ export function CaptureBar({
               disabled={isLocked}
               onPress={handleOpenCameraPress}
               accessibilityRole="button"
-              accessibilityLabel="Chụp ảnh nhãn dinh dưỡng"
+              accessibilityLabel="Chụp nhãn dinh dưỡng hoặc hóa đơn"
             >
               <AppIcon name="camera" size={20} color={COLORS.inkOnForest} />
             </Pressable>
