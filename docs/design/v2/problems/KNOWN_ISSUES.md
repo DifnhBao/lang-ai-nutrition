@@ -36,6 +36,7 @@ Mức ưu tiên P1/P2/P3 là đề xuất sơ bộ để chủ dự án phân lo
 | LANG-KI-004 | Dữ liệu / Idempotency | Chống ghi trùng Ăn lại nhanh chỉ ở phía client | P2 | DEFERRED | Phase 3 |
 | LANG-KI-005 | AI / Dữ liệu | Xúc xích dùng giá trị AI ước tính; ứng viên thay thế không phù hợp trong ca quan sát | P2 | NEEDS VERIFICATION | Phase 4 |
 | LANG-KI-006 | Nghiệp vụ / STT | Chưa hỗ trợ transcript trực tiếp khi ghi âm | P3 | FEATURE GAP | Phase 4 |
+| LANG-KI-007 | AI / Bóc tách nguyên liệu | Bỏ sót nguyên liệu được nhắc rõ trong món đã chế biến | P2 | OPEN — Deferred Technical Improvement | Nghiệm thu M7 + UI/UX V2 |
 
 ## 3. Chi tiết và tiêu chí xử lý riêng
 
@@ -97,6 +98,17 @@ Mức ưu tiên P1/P2/P3 là đề xuất sơ bộ để chủ dự án phân lo
 - **Tiêu chí đóng:** Nếu được duyệt, transcript thực được hiển thị đúng theo tiến trình; không làm hỏng luồng ghi âm hiện tại.
 - **Trạng thái:** FEATURE GAP. Không triển khai trong redesign.
 
+### LANG-KI-007 — Bỏ sót nguyên liệu được nhắc rõ trong món đã chế biến
+
+- **Ca thực tế:** A1 trên Samsung Galaxy S23 FE tại checkpoint tích hợp `ce9a760`. Câu nói và transcript ghi nhận “Ăn cơm với cá nục kho cà chua”.
+- **Quan sát:** Confirmation hiển thị cơm trắng 180 g, 234 kcal và cá nục chín 150 g, 234 kcal. Tổng 468 kcal. Cà chua không xuất hiện thành dòng riêng.
+- **Kỳ vọng:** Giữ được cà chua đã nêu trong câu. Khi thiếu định lượng, xử lý độ không chắc chắn hoặc hỏi người dùng xác nhận theo luồng hiện có. Khối lượng cụ thể của cà chua chưa được biết.
+- **Bằng chứng:** 40 fixture qua `/parse` giả lập và 27 test liên quan đạt trong phiên điều tra riêng. M7 `d084fc2` và bản tích hợp `ce9a760` giữ mọi item đã có trong phản hồi, kể cả dòng phân rã hoặc chưa khớp DB. Cả hai cho cùng hai dòng quan sát khi fixture chỉ có cơm và một item cho cả cụm món cá.
+- **Nguyên nhân tiềm ẩn:** AI có thể gộp cụm tên món vào một item. Phân rã có thể không chạy nếu `is_composite_dish` thiếu hoặc bằng `false`, hoặc điểm khớp của món khiến backend giữ một dòng. Matching theo từng `raw_name` có thể ánh xạ cả cụm sang cá nục chín mà không sinh dòng cà chua. Thiếu JSON phản hồi gốc nên chưa xác minh nguyên nhân của lượt gọi thật. Chưa có bằng chứng hồi quy do tích hợp.
+- **Ảnh hưởng:** Kết quả có thể thiếu một phần dinh dưỡng của bữa ăn nếu người dùng xác nhận draft. Mức chênh lệch của ca thực tế chưa định lượng.
+- **Hướng cải tiến:** Bảo toàn nguyên liệu được nhắc rõ, phân biệt nguyên liệu đơn với món nhiều nguyên liệu và kiểm tra ca thiếu định lượng. Bổ sung eval cho nhiều kiểu món Việt. Kiểm tra món ghép đã khớp để tránh tính trùng, và tránh tự thêm nguyên liệu hay gia vị thiếu căn cứ.
+- **Trạng thái:** **OPEN — Deferred Technical Improvement.** Chủ dự án chấp nhận bản tích hợp với hạn chế này. [Hồ sơ nghiệm thu](../M7_UI_V2_INTEGRATION_REPORT.md#nghiệm-thu-trên-samsung-galaxy-s23-fe)
+
 ## 4. Các vấn đề đã giải thích / đã xử lý (không mở lại mặc định)
 
 | ID | Hiện tượng | Kết luận hiện tại |
@@ -130,7 +142,7 @@ Các mục thuộc UI tiếp tục được kiểm tra trong phase tương ứng
 ## 7. Mẫu ghi nhận vấn đề mới
 
 ```markdown
-### LANG-KI-007 — [Tên vấn đề]
+### LANG-KI-NNN — [Tên vấn đề]
 - Phase / ngày phát hiện:
 - Nhóm: AI / Nghiệp vụ / Dữ liệu / API / Native / Technical debt / Khác
 - Bằng chứng (screenshot, walkthrough, bước tái hiện không nhạy cảm):
@@ -158,3 +170,4 @@ Các mục thuộc UI tiếp tục được kiểm tra trong phase tương ứng
 | Ngày | Phiên bản | Nội dung |
 |---|---|---|
 | 30/11/2026 | 1.0 | Khởi tạo backlog riêng từ Phase 0–4; tách 6 mục mở/hoãn/cần xác minh, 4 ghi nhận lịch sử, Device QA và công việc UI. |
+| 07/12/2026 | 1.1 | Ghi nhận LANG-KI-007 theo nghiệm thu tích hợp M7 + UI/UX V2. |

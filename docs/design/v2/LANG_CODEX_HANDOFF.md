@@ -1,10 +1,10 @@
 # LẠNG — Bàn giao Antigravity → Codex (Revision 2)
 
-> **07/12/2026.** Đã tích hợp Product v1.0 M1–M7 vào UI/UX V2 ở workspace LANG. Bản tích hợp đang chờ chủ dự án nghiệm thu trên Galaxy S23 FE. [Kết quả kiểm chứng và checklist thiết bị](M7_UI_V2_INTEGRATION_REPORT.md)
+> **07/12/2026.** Đã tích hợp Product v1.0 M1–M7 vào UI/UX V2 ở workspace LANG. Chủ dự án đã nghiệm thu bản `ce9a760` trên Galaxy S23 FE với Known Issue LANG-KI-007 về bóc tách nguyên liệu. [Hồ sơ nghiệm thu tích hợp](M7_UI_V2_INTEGRATION_REPORT.md)
 
 > **Cập nhật tiến độ 06/12/2026.** Phase 5 — **CLOSED — Owner Accepted**. Chủ dự án đã xác nhận V01–V03 và nghiệm thu giao diện trên Samsung Galaxy S23 FE. [Hồ sơ nghiệm thu Phase 5](PHASE_5_WALKTHROUGH.md#12-nghiệm-thu-và-đóng-phase-5) ghi kết quả bản cuối. Các mốc trong Revision 2 bên dưới mô tả thời điểm bàn giao.
 
-**Ngày lập/cập nhật:** 06/12/2026 | **Phạm vi:** hoàn thiện UI/UX Redesign V2, sau đó tích hợp với baseline kỹ thuật v1 đã hoàn thành.
+**Ngày lập/cập nhật:** 07/12/2026 | **Phạm vi:** hoàn thiện UI/UX Redesign V2, sau đó tích hợp với baseline kỹ thuật v1 đã hoàn thành.
 **Repository:** https://github.com/DifnhBao/lang-ai-nutrition.git
 
 ## 1. Nhiệm vụ của Codex và nguồn thông tin chuẩn
@@ -74,6 +74,8 @@ UI Scope Lock: không cải tiến backend, DB, migrations, API/RPC, AI prompt, 
 
 ## 4. Design System và lịch sử nghiệm thu
 
+Các dòng về Phase 5A–5D ghi lại tiến độ tại thời điểm bàn giao. Checkpoint Phase 5 đã đóng và được chủ dự án nghiệm thu là `02ac1f4`.
+
 Phong cách **Vietnamese Organic × Premium Lifestyle — Warm Editorial Watercolor**. Nền sáng ấm, khoảng trắng, phân cấp rõ, ít chữ thừa, thumb-first. Palette: Warm Ivory #F7F5EE, Forest Green #214E39, Soft Sage #DCE8D2, Fresh Lime #C6E58A, Natural Sand #E9CBA7, Deep Ink #263D2E. Dùng tokens.ts/typography.ts/formatters.ts hiện có, màu semantic P/C/F hiện hành; không thay toàn cục nếu không cần.
 
 | Hạng mục | Trạng thái tại bàn giao |
@@ -116,7 +118,7 @@ Tổng 10/15 hạng mục lớn đã đóng theo cách đếm trước đây (66
 
 Dùng BottomSheetModal V2, React.memo có chọn lọc, stable image source, fadeDuration={0} cho local Android, Native Driver transform/opacity, Reduce Motion, không preload hàng loạt, không thêm native dependencies. Touch target ≥44×44dp, hỗ trợ 360–430dp, font scaling, keyboard và safe area. Không tuyên bố 60 FPS/RAM nếu chưa đo. Không mở lại performance optimization Home/Voice khi chưa có lỗi thực tế.
 
-## 5. Phase 5 — Tiếp quản phần đang dang dở
+## 5. Phase 5 — Hồ sơ lịch sử của giai đoạn tiếp quản
 
 ### Các file Antigravity đã báo cáo triển khai (kiểm tra local)
 
@@ -144,7 +146,7 @@ Dùng BottomSheetModal V2, React.memo có chọn lọc, stable image source, fad
 
 Sau chỉnh: chạy test mục 8, cập nhật PHASE_5_WALKTHROUGH.md đúng bằng chứng, trình báo cáo ngắn và hướng dẫn retest chỉ V01–V03 + regression liên quan. Dừng ở `Final Refinement Complete, Pending Owner Final Acceptance`. Không tự đóng Phase 5, commit, push hay bắt đầu tích hợp khi chưa được xác nhận. Nếu V01–V03 đã hoàn thành, không sửa lại, chỉ xác minh và trình retest/closure.
 
-## 6. Chiến lược hợp nhất kỹ thuật và UI/UX (đề xuất, chưa cấp quyền merge)
+## 6. Hồ sơ phương án hợp nhất kỹ thuật và UI/UX (đề xuất, chưa cấp quyền merge)
 
 Nên tích hợp baseline main M7 **sau khi Phase 5 được nghiệm thu và tạo checkpoint, trước khi triển khai Pots/Profile/Pantry**. Vì main đã hoàn thành, không còn lợi ích khi tiếp tục xây toàn bộ UI trên baseline M5 rồi xử lý xung đột dồn cuối. Đặc biệt Phase 8 không còn chỉ là readiness: M6 đã có PantryScreen và receipt flow thật.
 
@@ -161,6 +163,8 @@ Khi tích hợp (sau phê duyệt):
 
 ## 7. Backlog UI/UX còn lại
 
+Tiếp tục từ bản đã nghiệm thu `ce9a760` trên feature. Thứ tự còn lại là Phase 6 Nồi của tôi, Phase 7 Cá nhân, Phase 8 Tủ đồ và Phase 9 Final Visual QA & Release Readiness.
+
 ### Phase 6 — Nồi của tôi (Ref 02, Visual Spec §4.4)
 Đọc PotsScreen/PotCard và các luồng thật; giữ dữ liệu/tính toán Nồi, hành động Ăn từ nồi này, Cân chín, Đã hết, tạo/chỉnh và các trạng thái thực tế có trong code. Thẻ Nồi ảnh 58–60dp, tên + phương pháp nấu, phần còn lại và kcal/phần nếu có planned_servings, thanh tiến độ 8dp + pill %, action gọn. Không bịa khẩu phần, thời gian hay nút. Dùng ảnh 5 món Nồi + fallback_pot_clay; kiểm tra danh sách dài, empty, loading, error, các modal và keyboard. Không thay đổi RPC.
 
@@ -168,7 +172,7 @@ Khi tích hợp (sau phê duyệt):
 Avatar mặc định 56dp, tên/email thật; thẻ chỉ số cơ thể (cân nặng/chiều cao/BMI, thiếu dữ liệu hiển thị —, không nhãn chẩn đoán); mục tiêu kcal/ngày & 3 macro từ dữ liệu thật, không mô phỏng tăng 3.5kg; khẩu phần quen thuộc bát cơm/dầu, vận động, hướng mục tiêu, kiểm tra kết nối, đăng xuất. Bảo toàn cài đặt nhắc bữa ăn và các chức năng M7 nếu có. Không sửa logic profile/nutrition hay tạo tính năng mới.
 
 ### Phase 8 — Tủ đồ/Pantry (Ref 02/03, cập nhật theo M6)
-Tài liệu cũ nói Pantry Readiness vì nhánh UI chưa có M6. Nay main có PantryScreen và ReceiptConfirmCard thật. Đề xuất thực hiện redesign giao diện thật sau hợp nhất được duyệt: danh sách nguyên liệu và các trạng thái/luồng receipt → xác nhận → Tủ đồ → Nồi theo code hiện có, ảnh nguyên liệu 44–48dp, fallback đúng, giữ mọi thao tác hiện có. Rà soát Camera/LabelConfirmCard/ReceiptConfirmCard/PendingDraftsBanner về tính nhất quán V2; nếu cần chỉnh UI hỗ trợ, đề xuất thay đổi tối thiểu và phạm vi cụ thể. Không phát minh tồn kho định lượng, hạn dùng hoặc trừ tồn kho (PRD v1 không cho). Không thêm logo/tài nguyên P2/M6 tự động. Không thay đổi học alias, RPC hoặc OCR.
+Tài liệu cũ nói Pantry Readiness vì nhánh UI chưa có M6. Baseline đã hợp nhất có PantryScreen và ReceiptConfirmCard thật. Phase 8 sẽ áp dụng V2 cho giao diện hiện có: danh sách nguyên liệu và các trạng thái/luồng receipt → xác nhận → Tủ đồ → Nồi theo code hiện có, ảnh nguyên liệu 44–48dp, fallback đúng, giữ mọi thao tác hiện có. Rà soát Camera/LabelConfirmCard/ReceiptConfirmCard/PendingDraftsBanner về tính nhất quán V2; nếu cần chỉnh UI hỗ trợ, đề xuất thay đổi tối thiểu và phạm vi cụ thể. Không phát minh tồn kho định lượng, hạn dùng hoặc trừ tồn kho (PRD v1 không cho). Không thêm logo/tài nguyên P2/M6 tự động. Không thay đổi học alias, RPC hoặc OCR.
 
 ### Phase 9 — Final Visual QA & Release Readiness
 So sánh với 3 mockup và Visual Spec, kiểm thử mọi luồng thật còn liên quan; đánh giá UI consistency, safe area, keyboard/back, font scaling, long list, loading/error/empty/busy, offline review, motion. Kiểm tra ảnh SHA, tests, Metro, scope, tài liệu/attribution, không regress M1–M7. Kiểm tra production/preview build theo điều kiện có sẵn; nếu cần build EAS/deploy xin phép trước. Không tuyên bố hết Pending QA hoặc đo FPS khi chưa có bằng chứng. Chuẩn bị release checklist và phương án PR/merge vào main, chỉ merge/push theo phê duyệt. Không xóa worktree cũ cho đến khi nghiệm thu và backup đầy đủ.

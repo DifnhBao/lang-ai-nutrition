@@ -1,8 +1,8 @@
 # Tích hợp Product v1.0 M1–M7 với UI/UX Redesign V2
 
-**07/12/2026 · M7 + UI/UX V2 Integration Complete — Pending Owner Integration Acceptance.**
+**07/12/2026 · M7 + UI/UX V2 Integration — CLOSED — Owner Accepted with Documented Known Issue.**
 
-Bản local ở `D:\code\AI\LANG` đã đạt 109/109 test, xuất được bundle Android và đóng gói đủ 82 PNG. Chủ dự án đã nghiệm thu Phase 5 ngày 06/12. Bản hợp nhất cần một lần nghiệm thu riêng trên Galaxy S23 FE.
+Bản local ở `D:\code\AI\LANG` đã đạt 109/109 test, xuất được bundle Android và đóng gói đủ 82 PNG. Chủ dự án đã nghiệm thu Phase 5 ngày 06/12. Chủ dự án đã nghiệm thu riêng bản hợp nhất trên Galaxy S23 FE và chấp nhận bảo lưu vấn đề bóc tách nguyên liệu.
 
 ## Checkpoint và phạm vi
 
@@ -12,7 +12,8 @@ Bản local ở `D:\code\AI\LANG` đã đạt 109/109 test, xuất được bund
 | Main M7 · parent 2 | `d084fc2b268b807f69e8e54fdad259b99393bcbe` | `backup/lang-main-m7` |
 | Merge base | `ac860bd938af4eb9d1d2e716f343eeafcd336486` | |
 
-Hai worktree sạch trước merge. `git ls-remote origin` xác nhận GitHub cùng SHA với hai nhánh local. Feature có 3 commit riêng và main có 4. Hướng tích hợp là main → `feature/ui-ux-redesign-v2`, bằng merge giữ hai parent. Checkpoint sau tích hợp là merge commit chứa chính hồ sơ này. Có thể lấy SHA và hai parent bằng `git log -1 --format="%H %P" -- docs/design/v2/M7_UI_V2_INTEGRATION_REPORT.md` tại checkpoint.
+Hai worktree sạch trước merge. `git ls-remote origin` xác nhận GitHub cùng SHA với hai nhánh local. Feature có 3 commit riêng và main có 4. Hướng tích hợp là main → `feature/ui-ux-redesign-v2`, bằng merge giữ hai parent. Checkpoint đã nghiệm thu là `ce9a760e40f4f3460f20d946dc054f43fa7d6a68`. Commit tài liệu nghiệm thu được tạo sau checkpoint này.
+
 
 ## Xung đột và quyết định tích hợp
 
@@ -27,7 +28,7 @@ Git tạo **33 khối** trong lần merge thực tế. Đây cũng là toàn b�
 
 ## Đối chiếu chức năng
 
-| Luồng | Bằng chứng trên bản hợp nhất | Phần cần kiểm tra trên máy |
+| Luồng | Bằng chứng trên bản hợp nhất | Nội dung đối chiếu trên máy |
 |---|---|---|
 | Đăng nhập, Supabase, shared, RLS | Cây `supabase/`, `packages/shared/` và `tools/` trùng main. Hai Edge Function qua Deno check. Auth điều khiển vòng đời shell và worker. | Đăng xuất giữa lúc đồng bộ, đăng nhập tài khoản khác. |
 | Text, Voice, Hybrid Search, dinh dưỡng, Sống/Chín | Giữ JWT, Idempotency-Key, pg_trgm/pgvector/RRF, tính tất định, nguồn và confidence. Tests kiểm tra contracts, đơn vị, dinh dưỡng, handoff của recorder và ảnh theo trạng thái. | Ghi một câu thật, sửa gram, đổi Sống/Chín và xác nhận. |
@@ -76,20 +77,28 @@ Các suite trên bao gồm 74 test shared/mobile của Phase 5. Test tích hợp
 
 ## Nghiệm thu trên Samsung Galaxy S23 FE
 
-Dùng dev client hiện có nối Metro của workspace LANG. Mở Metro bằng `npx expo start --dev-client` trong `apps/mobile`. Dùng tài khoản thử và các món dễ nhận diện. Ghi lại checkpoint, thao tác, kết quả quan sát và số bản ghi trước/sau các bước có lưu.
+Chủ dự án xác nhận các kết quả dưới đây trên checkpoint `ce9a760`.
 
-- [ ] **A1 · Home và Voice.** Kiểm tra bốn tab. Mở Voice, hủy, chuyển sang gõ, mở camera rồi quay lại. Ghi một câu thử và đợi Voice đóng hẳn trước khi Confirmation mở. Backdrop và thanh tab nhận chạm sau khi đóng.
-- [ ] **A2 · V01–V03.** Vào Cá nhân → Kiểm tra kết nối → Prototype UI V2 → Mục 10. Với chữ lớn, đọc đủ Đạm/TB/Béo. Xóa món, kiểm tra bộ đếm và mở lại mẫu. Đảo Sống → Chín → Sống trên rau/trứng. Thử fixture lỗi lưu và bấm lại sau khi chỉnh. Fixture chỉ thao tác local.
-- [ ] **B1 · Camera.** Dùng nhãn và hóa đơn thử, lần lượt chọn đúng chế độ và xem preview. Đối chiếu số in trên nhãn, sửa gram và đổi candidate sai ở hóa đơn. Chụp và parse online sử dụng API của môi trường thử. Lưu nhãn tạo món riêng.
-- [ ] **B2 · Chợ → Nồi → Bát.** Lưu hóa đơn đã sửa vào Tủ đồ, kiểm tra số dòng, tên thực phẩm và thông báo alias. Quét lại viết tắt, kiểm tra candidate và nhãn trong Tủ đồ. Thử Nấu ngay từ hóa đơn và tạo draft từ Tủ đồ. Xác nhận tạo Nồi, ăn một phần rồi kiểm tra số bữa. Các lần xác nhận này ghi DB thử.
-- [ ] **C1 · Offline.** Bật chế độ máy bay, ghi âm và chụp một ảnh thử, kiểm tra số mục chờ. Khởi động lại app rồi kết nối mạng. Banner phải cho mở từng draft đúng thẻ. Nhật ký chỉ tăng sau khi bấm xác nhận. Reconnect gửi capture tới dịch vụ parse.
-- [ ] **C2 · Retry và ăn lại.** Gây lỗi lưu trên thẻ bằng ngắt mạng. Kiểm tra lỗi trong thẻ và giá trị vừa sửa, nối mạng, bấm xác nhận nhanh hai lần. Nhật ký chỉ tăng một. Ăn lại một lần khi offline rồi reconnect và kéo refresh nhiều lần, kiểm tra chỉ thêm một bữa nữa.
-- [ ] **C3 · Nhắc bữa.** Ghi lại giờ hiện tại, cấp quyền trên tài khoản thử, đổi giờ, bật/tắt, nhắc thử và mở lại app. Chạm thông báo khi Home rảnh và khi có sheet/camera/ô nhập đang mở. Kiểm tra đúng tab, draft, bàn phím và khôi phục giờ ban đầu. Bước này tạo thông báo thật và thay đổi lịch nhắc.
-- [ ] **C4 · Eval.** Kiểm tra prototype và draft dựng từ Tủ đồ/Nấu ngay không có nút eval. Trên thẻ thật, đóng hoặc lưu bình thường và kiểm tra không tạo mẫu. Chỉ khi chủ dự án đồng ý gửi một mẫu thử, bấm **Đưa vào bộ eval**, kiểm tra trạng thái và một dòng trong `eval_samples`. Audio/ảnh sẽ được tải lên private bucket khi bấm. Dùng media được phép chia sẻ.
-- [ ] **D · Phiên và độ ổn định.** Với hai tài khoản thử, chuyển tài khoản khi còn job chờ. Đối chiếu banner và nhật ký riêng, đăng nhập lại tài khoản đầu rồi review. Lặp mở/đóng sheet, đổi tab, thử Reduce Motion và bàn phím lớn. Ghi nhận nếu mất draft, có backdrop kẹt, ghi trùng hay giật bất thường.
+| Nhóm | Kết quả chủ dự án xác nhận |
+|---|---|
+| A1 · Home, Voice và Modal | PASS trong phạm vi giao diện và tích hợp. Ca cá nục kho cà chua có hạn chế về độ bao phủ nguyên liệu. |
+| A2 · Confirmation V2 | PASS |
+| B1 · Camera và OCR | PASS |
+| B2 · Chợ → Nồi → Bát | PASS |
+| C1 · Offline → Reconnect | PASS |
+| C2 · Retry và chống lưu trùng | PASS |
+| C3 · Nhắc bữa ăn | PASS |
+| C4 · Eval và quyền riêng tư | PASS trong phạm vi thực tế đã kiểm thử. |
+| D · Phiên đăng nhập và độ ổn định | PASS |
+
+### Phiên điều tra độ bao phủ nguyên liệu
+
+Với câu “Ăn cơm với cá nục kho cà chua”, thẻ chỉ hiển thị cơm trắng và cá nục chín. Phiên điều tra đạt 40 fixture qua `/parse` giả lập và 27 test liên quan. Hai checkpoint có cùng hành vi qua fixture, chưa có bằng chứng V2 làm mất nguyên liệu có trong phản hồi. Thiếu JSON của lượt gọi thật nên nguyên nhân cụ thể vẫn chưa xác minh. Chủ dự án chấp nhận ghi nhận và hoãn cải tiến. [LANG-KI-007](problems/KNOWN_ISSUES.md#lang-ki-007--bỏ-sót-nguyên-liệu-được-nhắc-rõ-trong-món-đã-chế-biến)
+
+Kết quả của phiên điều tra được ghi riêng với 109/109 test của phiên tích hợp. Kết quả nghiệm thu xác nhận các luồng đã thử trên thiết bị. Benchmark lịch sử, đo FPS và các hạng mục Pending QA cần bằng chứng riêng tiếp tục được theo dõi. [Hồ sơ Phase 5](PHASE_5_WALKTHROUGH.md) · [Danh sách Device QA](problems/KNOWN_ISSUES.md#5-device-qa-và-giới-hạn-chưa-xác-minh--không-phải-bug-đã-xác-nhận)
 
 ## Workspace và điều kiện bàn giao
 
 `D:\code\AI\LANG-main` được kiểm kê chỉ đọc. Ngoài file được Git quản lý, có `apps/mobile/.env`, `tools/.env`, `tools/eval/pulled_media/` (1 tệp), `apps/mobile/.expo/`, các thư mục node_modules, Python __pycache__ và `supabase/.temp/` (gồm `cli-latest` và `linked-project.json`). Kiểm kê theo tên và đường dẫn. Các cấu hình, cache và media vẫn ở worktree kỹ thuật.
 
-Checkpoint chỉ nằm trên feature local. Main và tag v1.0.0 trỏ `d084fc2`. Owner Integration Acceptance trên S23 FE là điều kiện trước khi push feature. Việc gỡ LANG-main còn cần checkpoint đã push, xác nhận bảo toàn cấu hình/media local, worktree sạch và quyền của chủ dự án ở bước kế tiếp. Phase 6–9 tiếp tục sau nghiệm thu tích hợp.
+Main và tag `v1.0.0` trỏ `d084fc2`. Sau nghiệm thu, feature được đưa lên GitHub trước bước gỡ worktree kỹ thuật. Tình trạng workspace sau khi thực hiện được ghi tại hồ sơ bàn giao. [Trạng thái workspace](LANG_CODEX_HANDOFF.md#2-workspace-git-và-an-toàn-dữ-liệu)
