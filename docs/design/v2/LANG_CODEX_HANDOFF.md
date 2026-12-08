@@ -1,6 +1,8 @@
 # LẠNG — Bàn giao Antigravity → Codex (Revision 3)
 
-> **Cập nhật Phase 7 · 07/12/2026.** Phase 7 — **CLOSED — Owner Accepted**. Chủ dự án xác nhận T01–T06 trên Samsung Galaxy S23 FE, gồm T05 Nhắc bữa ăn. 132/132 kiểm thử tự động đạt. Prototype Cá nhân V2 ở Mục 12. [Hồ sơ nghiệm thu](PHASE_7_WALKTHROUGH.md)
+> **Cập nhật Phase 8 · 08/12/2026.** Phase 8 — **CLOSED — Owner Accepted in Tested UI/UX Scope.** Chủ dự án nghiệm thu QA8-01 đến QA8-05 dựa trên báo cáo retest và bằng chứng S23 FE. 151/151 test mã và 21/21 ca thiết bị đã thực thi đạt, gồm 17 Prototype và 4 smoke production. L01–L05 giữ BLOCKED và L06 giữ NOT RUN. [Kết quả và bằng chứng S23 FE](PHASE_8_WALKTHROUGH.md#8d--tinh-chỉnh-và-kiểm-thử-lại-trên-s23-fe)
+
+> **Cập nhật Phase 7 · 07/12/2026.** Phase 7 — **CLOSED — Owner Accepted**. Chủ dự án xác nhận T01–T06 trên Samsung Galaxy S23 FE, gồm T05 Nhắc bữa ăn. Checkpoint `621416926584ebf436c5004efada2421ed9db01d` đã push và khớp SHA trên GitHub. 132/132 kiểm thử tự động đạt. Prototype Cá nhân V2 ở Mục 12. [Hồ sơ nghiệm thu](PHASE_7_WALKTHROUGH.md)
 
 > **Cập nhật tiến độ 07/12/2026.** Phase 6 — **CLOSED — Owner Accepted**. Chủ dự án trực tiếp kiểm thử và chấp nhận giao diện Nồi của tôi trên Samsung Galaxy S23 FE. 119/119 kiểm thử tự động đạt (36 shared, 64 mobile gồm 10 Pots V2, 19 Python). Các ca QA chưa xác nhận riêng vẫn giữ trong walkthrough. Phase 7 Cá nhân được triển khai sau checkpoint Phase 6. [Hồ sơ nghiệm thu Phase 6](PHASE_6_WALKTHROUGH.md)
 
@@ -65,7 +67,7 @@ Phong cách **Vietnamese Organic × Premium Lifestyle — Warm Editorial Waterco
 | Phase 5D Closure | Chờ retest V01–V03 và chủ dự án xác nhận; chưa đóng/commit theo bằng chứng hiện có |
 | Phase 6 Pots | Chưa bắt đầu theo lịch sử bàn giao |
 | Phase 7 Profile | CLOSED — Owner Accepted (07/12/2026) |
-| Phase 8 Pantry | Chưa bắt đầu; cần cập nhật phạm vi UI theo M6 đã có thật |
+| Phase 8 Tủ đồ và giao diện hỗ trợ | Đã đóng ngày 08/12/2026. Chủ dự án nghiệm thu phạm vi UI/UX đã thử. |
 | Phase 9 Final QA & integration acceptance | Chưa bắt đầu |
 
 Tổng 10/15 hạng mục lớn đã đóng theo cách đếm trước đây (66,7%, không phải khối lượng). Không quay lại các phase đã đóng chỉ vì thay coding agent.
@@ -136,7 +138,7 @@ Khi tích hợp (sau phê duyệt):
 
 ## 7. Backlog UI/UX còn lại
 
-Sau checkpoint Phase 6 trên nhánh feature, thứ tự còn lại là Phase 7 Cá nhân, Phase 8 Tủ đồ và Phase 9 Final Visual QA & Release Readiness.
+Phase 7 và Phase 8 đã được chủ dự án nghiệm thu trong phạm vi ghi ở từng walkthrough.
 
 ### Phase 6 — Nồi của tôi (Ref 02, Visual Spec §4.4)
 Đọc PotsScreen/PotCard và các luồng thật; giữ dữ liệu/tính toán Nồi, hành động Ăn từ nồi này, Cân chín, Đã hết, tạo/chỉnh và các trạng thái thực tế có trong code. Thẻ Nồi ảnh 58–60dp, tên + phương pháp nấu, phần còn lại và kcal/phần nếu có planned_servings, thanh tiến độ 8dp + pill %, action gọn. Không bịa khẩu phần, thời gian hay nút. Dùng ảnh 5 món Nồi + fallback_pot_clay; kiểm tra danh sách dài, empty, loading, error, các modal và keyboard. Không thay đổi RPC.
@@ -144,11 +146,15 @@ Sau checkpoint Phase 6 trên nhánh feature, thứ tự còn lại là Phase 7 C
 ### Phase 7 — Cá nhân (Ref 03, D04, Visual Spec §4.5)
 Avatar mặc định 56dp, tên/email thật; thẻ chỉ số cơ thể (cân nặng/chiều cao/BMI, thiếu dữ liệu hiển thị —, không nhãn chẩn đoán); mục tiêu kcal/ngày & 3 macro từ dữ liệu thật, không mô phỏng tăng 3.5kg; khẩu phần quen thuộc bát cơm/dầu, vận động, hướng mục tiêu, kiểm tra kết nối, đăng xuất. Bảo toàn cài đặt nhắc bữa ăn và các chức năng M7 nếu có. Không sửa logic profile/nutrition hay tạo tính năng mới.
 
-### Phase 8 — Tủ đồ/Pantry (Ref 02/03, cập nhật theo M6)
-Tài liệu cũ nói Pantry Readiness vì nhánh UI chưa có M6. Baseline đã hợp nhất có PantryScreen và ReceiptConfirmCard thật. Phase 8 sẽ áp dụng V2 cho giao diện hiện có: danh sách nguyên liệu và các trạng thái/luồng receipt → xác nhận → Tủ đồ → Nồi theo code hiện có, ảnh nguyên liệu 44–48dp, fallback đúng, giữ mọi thao tác hiện có. Rà soát Camera/LabelConfirmCard/ReceiptConfirmCard/PendingDraftsBanner về tính nhất quán V2; nếu cần chỉnh UI hỗ trợ, đề xuất thay đổi tối thiểu và phạm vi cụ thể. Không phát minh tồn kho định lượng, hạn dùng hoặc trừ tồn kho (PRD v1 không cho). Không thêm logo/tài nguyên P2/M6 tự động. Không thay đổi học alias, RPC hoặc OCR.
+### Phase 8 — Tủ đồ và giao diện hỗ trợ (Ref 02/03)
+Tủ đồ, Receipt, Label, Camera và banner bản nháp đã triển khai UI V2 trên baseline M6/M7. Danh sách dùng ảnh 48dp và hiển thị khối lượng lúc mua, cửa hàng, ngày mua. Hai nhóm Đang có/Đã lưu trữ dùng cùng kết quả tải. Receipt và Label giữ lifecycle RN Modal, Confirmation tiếp tục dùng BottomSheet V2. Các điểm offline và eval ảnh của baseline ở Hôm nay. [Đối chiếu chức năng và nghiệm thu](PHASE_8_WALKTHROUGH.md)
+
+QA tự động tổng hợp 21 PASS, 0 FAIL, 5 BLOCKED và 1 NOT RUN. S01 tách bước đọc Tủ đồ và mở Camera khỏi kiểm tra đóng Camera tại tâm nút ở S01a và S01b. L01–L06 chuyển sang kế hoạch Final QA. Chủ dự án nghiệm thu phạm vi đã thử qua báo cáo và bằng chứng trực quan. [Chi tiết lần kiểm thử lại](PHASE_8_WALKTHROUGH.md#kết-quả-thiết-bị)
 
 ### Phase 9 — Final Visual QA & Release Readiness
 So sánh với 3 mockup và Visual Spec, kiểm thử mọi luồng thật còn liên quan; đánh giá UI consistency, safe area, keyboard/back, font scaling, long list, loading/error/empty/busy, offline review, motion. Kiểm tra ảnh SHA, tests, Metro, scope, tài liệu/attribution, không regress M1–M7. Kiểm tra production/preview build theo điều kiện có sẵn; nếu cần build EAS/deploy xin phép trước. Không tuyên bố hết Pending QA hoặc đo FPS khi chưa có bằng chứng. Chuẩn bị release checklist và phương án PR/merge vào main, chỉ merge/push theo phê duyệt. Không xóa worktree cũ cho đến khi nghiệm thu và backup đầy đủ.
+
+Gộp L01–L06 của Phase 8 vào Final QA. L01–L05 giữ `BLOCKED` và L06 giữ `NOT RUN`. Chuẩn bị một tài khoản và môi trường thử, mẫu hóa đơn và nhãn, lỗi ghi có kiểm soát và đối chiếu số bản ghi sau retry. L04 cần xác minh kết nối USB ADB với Metro reverse hoặc bản test có bundle cục bộ trước khi thử cô lập mạng. L06 cần mẫu đã được đồng ý chia sẻ và thao tác opt-in có chủ đích. Phase 9 chưa bắt đầu.
 
 ### Cách làm các phase tiếp theo
 Đọc mockup + code liên quan, lập kế hoạch ngắn và tự thực hiện trong phạm vi đã giao, không audit dài dòng. Mỗi phase báo cáo thay đổi, test, giới hạn, hướng dẫn kiểm thử nhanh trên điện thoại; chủ dự án nghiệm thu trước checkpoint. Không cần vòng phê duyệt riêng cho từng chi tiết nhỏ nếu không thay đổi nghiệp vụ/phạm vi, nhưng vẫn giữ quyền phê duyệt cho tích hợp Git và phát hành. Có thể gộp planning/implementation/automated QA trong một lượt khi đã được giao phase; không tự đánh dấu Owner Accepted.

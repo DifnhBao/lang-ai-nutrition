@@ -1,13 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import type { Profile } from '../shared/schemas/domain';
 import type { ParseResponse } from '../shared/schemas/parse';
 import type {
@@ -31,20 +23,19 @@ import { deleteTempImageFile } from '../lib/media';
 import {
   buildCookDraftFromReceiptItems,
   buildDraftFromPantryItems,
-  formatPantryDate,
-  getPantryStoreShortLabel,
   type EditableReceiptItem,
 } from '../lib/pantryDraft';
 import { useKeyboardHeight } from '../lib/useKeyboardHeight';
-import { COLORS, RADII, TABULAR_NUMS } from '../theme/tokens';
+import { COLORS } from '../theme/tokens';
 import {
   ConfirmationCard,
   type SavePotSubmitPayload,
 } from '../components/ConfirmationCard';
-import { ExpandChevron } from '../components/ExpandChevron';
+import { PantryContent } from '../components/PantryContent';
 import { LabelConfirmCard } from '../components/LabelConfirmCard';
 import {
   ReceiptConfirmCard,
+  type ReceiptAction,
   type SaveReceiptToPantryPayload,
 } from '../components/ReceiptConfirmCard';
 import {
@@ -79,7 +70,8 @@ export function PantryScreen({
   const [archivedItems, setArchivedItems] = useState<PantryItemWithFood[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [showArchived, setShowArchived] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const loadRunId = useRef(0);
 
   const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({});
   const [busyItemId, setBusyItemId] = useState<string | null>(null);
@@ -91,7 +83,8 @@ export function PantryScreen({
   const [pendingReceiptParse, setPendingReceiptParse] = useState<ParseResponse | null>(
     null,
   );
-  const [savingReceipt, setSavingReceipt] = useState(false);
+  const [savingReceipt, setSavingReceipt] = useState<ReceiptAction | null>(null);
+  const imageSubmitRef = useRef(false);
 
   // Hỗ trợ nếu người dùng chuyển sang tab Nhãn dinh dưỡng ngay trong modal chụp
   const [parsingLabel, setParsingLabel] = useState(false);
@@ -111,6 +104,7 @@ export function PantryScreen({
   const [confirmSaveError, setConfirmSaveError] = useState<string | null>(null);
   const [confirmMounted, setConfirmMounted] = useState(false);
   const [savingConfirm, setSavingConfirm] = useState(false);
+  const confirmSubmitRef = useRef(false);
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusToast, setStatusToast] = useState<string | null>(null);
@@ -119,8 +113,8 @@ export function PantryScreen({
     pendingReceiptParse !== null || pendingConfirmParse !== null || confirmMounted;
   useEffect(() => {
     onModalChange(modalOpen);
-    return () => onModalChange(false);
   }, [modalOpen, onModalChange]);
+  useEffect(() => () => onModalChange(false), [onModalChange]);
 
 
   const cleanupPendingImage = useCallback(() => {
@@ -134,6 +128,7 @@ export function PantryScreen({
   useEffect(() => {
     return () => {
       activeScanRunIdRef.current++;
+      loadRunId.current++;
       cleanupPendingImage();
     };
   }, [cleanupPendingImage]);
@@ -156,14 +151,16 @@ export function PantryScreen({
 
   const loadPantry = useCallback(
     async (mode: 'initial' | 'pull' | 'silent' = 'initial') => {
+      const runId = ++loadRunId.current;
       if (mode === 'pull') {
         setRefreshing(true);
       } else if (mode === 'initial' && !hasLoadedOnceRef.current) {
         setLoading(true);
       }
-      setErrorMsg(null);
+      setLoadError(null);
       try {
         const res = await fetchPantryItems(userId);
+        if (loadRunId.current !== runId) return;
         setActiveItems(res.active);
         setArchivedItems(res.archived);
         // Giữ lại các lựa chọn còn tồn tại trong danh sách active (không tạo object mới nếu không đổi)
@@ -184,10 +181,14 @@ export function PantryScreen({
         });
         hasLoadedOnceRef.current = true;
       } catch (err) {
-        setErrorMsg(err instanceof Error ? err.message : 'Lỗi tải Tủ đồ.');
+        if (loadRunId.current === runId) {
+          setLoadError(err instanceof Error ? err.message : 'Lỗi tải Tủ đồ.');
+        }
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (loadRunId.current === runId) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     [userId],
@@ -357,7 +358,7 @@ export function PantryScreen({
   };
 
   const handleCancelReceipt = () => {
-    if (savingReceipt) return;
+    if (imageSubmitRef.current) return;
     activeScanRunIdRef.current += 1;
     setParsingReceipt(false);
     setPendingReceiptParse(null);
@@ -365,8 +366,10 @@ export function PantryScreen({
   };
 
   const handleSaveReceiptToPantry = async (payload: SaveReceiptToPantryPayload) => {
+    if (imageSubmitRef.current || !pendingReceiptParse) return;
+    imageSubmitRef.current = true;
     setImageSaveError(null);
-    setSavingReceipt(true);
+    setSavingReceipt('pantry');
     setErrorMsg(null);
     try {
       const res = await commitPantryRpc({
@@ -382,13 +385,16 @@ export function PantryScreen({
     } catch (err) {
       setImageSaveError(err instanceof Error ? err.message : 'Lỗi lưu vào Tủ đồ.');
     } finally {
-      setSavingReceipt(false);
+      imageSubmitRef.current = false;
+      setSavingReceipt(null);
     }
   };
 
   const handleCookNowFromReceipt = async (rows: EditableReceiptItem[]) => {
+    if (imageSubmitRef.current || !pendingReceiptParse) return;
+    imageSubmitRef.current = true;
     setImageSaveError(null);
-    setSavingReceipt(true);
+    setSavingReceipt('cook');
     setErrorMsg(null);
     try {
       const oilFood = await fetchDefaultOilFood().catch(() => null);
@@ -405,12 +411,13 @@ export function PantryScreen({
     } catch (err) {
       setImageSaveError(err instanceof Error ? err.message : 'Không mở được thẻ tạo Nồi.');
     } finally {
-      setSavingReceipt(false);
+      imageSubmitRef.current = false;
+      setSavingReceipt(null);
     }
   };
 
   const handleCancelLabel = () => {
-    if (savingLabel) return;
+    if (imageSubmitRef.current) return;
     activeScanRunIdRef.current += 1;
     setParsingLabel(false);
     setPendingLabelParse(null);
@@ -418,6 +425,8 @@ export function PantryScreen({
   };
 
   const handleSaveLabel = async (food: CommitCustomFoodInput) => {
+    if (imageSubmitRef.current || !pendingLabelParse) return;
+    imageSubmitRef.current = true;
     setImageSaveError(null);
     setSavingLabel(true);
     setErrorMsg(null);
@@ -430,12 +439,14 @@ export function PantryScreen({
     } catch (err) {
       setImageSaveError(err instanceof Error ? err.message : 'Lỗi lưu món riêng.');
     } finally {
+      imageSubmitRef.current = false;
       setSavingLabel(false);
     }
   };
 
   const handleSaveConfirmedPot = async (payload: SavePotSubmitPayload) => {
-    if (!pendingConfirmParse) return;
+    if (!pendingConfirmParse || confirmSubmitRef.current) return;
+    confirmSubmitRef.current = true;
     setConfirmSaveError(null);
     setSavingConfirm(true);
     setErrorMsg(null);
@@ -456,6 +467,7 @@ export function PantryScreen({
     } catch (err) {
       setConfirmSaveError(err instanceof Error ? err.message : 'Lỗi lưu Nồi mới.');
     } finally {
+      confirmSubmitRef.current = false;
       setSavingConfirm(false);
     }
   };
@@ -465,7 +477,8 @@ export function PantryScreen({
     transcript: string | null;
     wasEdited: boolean;
   }) => {
-    if (!pendingConfirmParse) return;
+    if (!pendingConfirmParse || confirmSubmitRef.current) return;
+    confirmSubmitRef.current = true;
     setConfirmSaveError(null);
     setSavingConfirm(true);
     setErrorMsg(null);
@@ -486,259 +499,34 @@ export function PantryScreen({
     } catch (err) {
       setConfirmSaveError(err instanceof Error ? err.message : 'Lỗi ghi bữa ăn.');
     } finally {
+      confirmSubmitRef.current = false;
       setSavingConfirm(false);
     }
   };
 
-  const selectedCount = selectedItems.length;
-
   return (
-    <View
-      style={[styles.screen, keyboardHeight > 0 && { paddingBottom: keyboardHeight }]}
-    >
-      {/* Header gọn + nút chụp nhanh hóa đơn / tem cân */}
-      <View style={styles.header}>
-        <View style={styles.headerLeft}>
-          <Text style={styles.title}>Tủ đồ</Text>
-          <View style={styles.countPill}>
-            <Text style={[styles.countPillText, TABULAR_NUMS]}>
-              {activeItems.length}
-            </Text>
-          </View>
-        </View>
-
-        <Pressable
-          style={({ pressed }) => [
-            styles.scanBtn,
-            pressed && styles.pressed,
-          ]}
-          onPress={() => setCameraVisible(true)}
-          accessibilityLabel="Chụp hóa đơn hoặc tem cân"
-        >
-          <View style={styles.miniCamBody}>
-            <View style={styles.miniCamLens} />
-          </View>
-          <Text style={styles.scanBtnText}>Hóa đơn</Text>
-        </Pressable>
-      </View>
-
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={[
-          styles.content,
-          selectedCount > 0 && styles.contentWithSelectionBar,
-        ]}
-        keyboardShouldPersistTaps="handled"
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={() => void loadPantry('pull')}
-            colors={[COLORS.brand]}
-          />
-        }
-      >
-        {statusToast ? (
-          <View style={styles.toastBox}>
-            <Text style={styles.toastText}>{statusToast}</Text>
-          </View>
-        ) : null}
-
-        {errorMsg ? (
-          <View style={styles.errorBox}>
-            <Text style={styles.errorText}>{errorMsg}</Text>
-          </View>
-        ) : null}
-
-        {loading && activeItems.length === 0 ? (
-          <View style={styles.loadingWrap}>
-            <ActivityIndicator color={COLORS.brand} />
-          </View>
-        ) : activeItems.length === 0 ? (
-          <View style={styles.emptyCard}>
-            <Text style={styles.emptyTitle}>Tủ đồ đang trống</Text>
-            <Text style={styles.emptyHint}>
-              Chụp tem cân hoặc hóa đơn Bách Hóa Xanh, Maxidi để lưu nguyên liệu lẻ.
-            </Text>
-            <Pressable
-              style={({ pressed }) => [styles.emptyBtn, pressed && styles.pressed]}
-              onPress={() => setCameraVisible(true)}
-            >
-              <Text style={styles.emptyBtnText}>Chụp hóa đơn ngay</Text>
-            </Pressable>
-          </View>
-        ) : (
-          activeItems.map((item) => {
-            const selected = Boolean(selectedIds[item.id]);
-            const isBusy = busyItemId === item.id;
-            const foodName = item.food?.name_vi ?? item.raw_label ?? 'Nguyên liệu';
-            const gramsText =
-              item.purchased_grams && item.purchased_grams > 0
-                ? `${Math.round(item.purchased_grams)}g`
-                : null;
-            const storeLabel = item.store ? getPantryStoreShortLabel(item.store) : null;
-            const dateLabel = formatPantryDate(item.purchased_at);
-
-            return (
-              <Pressable
-                key={item.id}
-                style={[styles.itemCard, selected && styles.itemCardSelected]}
-                onPress={() => toggleSelect(item.id)}
-              >
-                <View style={[styles.checkCircle, selected && styles.checkCircleActive]}>
-                  {selected ? <Text style={styles.checkMark}>✓</Text> : null}
-                </View>
-
-                <View style={styles.itemBody}>
-                  <Text style={[styles.itemLine1, TABULAR_NUMS]} numberOfLines={1}>
-                    {foodName}
-                    {gramsText ? ` · ${gramsText}` : ''}
-                  </Text>
-                  <View style={styles.itemLine2}>
-                    {storeLabel ? (
-                      <View style={styles.storePill}>
-                        <Text style={styles.storePillText}>{storeLabel}</Text>
-                      </View>
-                    ) : null}
-                    <Text style={[styles.dateMeta, TABULAR_NUMS]} numberOfLines={1}>
-                      {dateLabel}
-                    </Text>
-                  </View>
-                </View>
-
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.archiveBtn,
-                    pressed && styles.pressed,
-                  ]}
-                  disabled={isBusy}
-                  hitSlop={6}
-                  onPress={(e) => {
-                    e.stopPropagation();
-                    void handleArchiveItem(item);
-                  }}
-                >
-                  {isBusy ? (
-                    <ActivityIndicator size="small" color={COLORS.inkMuted} />
-                  ) : (
-                    <Text style={styles.archiveBtnText}>Đã hết</Text>
-                  )}
-                </Pressable>
-              </Pressable>
-            );
-          })
-        )}
-
-        {/* Mục thu gọn danh sách đã lưu trữ (cho khôi phục nếu bấm nhầm) */}
-        {archivedItems.length > 0 ? (
-          <View style={styles.archivedSection}>
-            <Pressable
-              style={styles.archivedToggle}
-              onPress={() => setShowArchived((prev) => !prev)}
-            >
-              <Text style={styles.archivedToggleText}>
-                Đã lưu trữ ({archivedItems.length})
-              </Text>
-              <ExpandChevron expanded={showArchived} />
-            </Pressable>
-
-            {showArchived
-              ? archivedItems.map((item) => {
-                  const isBusy = busyItemId === item.id;
-                  const foodName =
-                    item.food?.name_vi ?? item.raw_label ?? 'Nguyên liệu';
-                  const gramsText =
-                    item.purchased_grams && item.purchased_grams > 0
-                      ? `${Math.round(item.purchased_grams)}g`
-                      : null;
-                  const storeLabel = item.store
-                    ? getPantryStoreShortLabel(item.store)
-                    : null;
-                  const dateLabel = formatPantryDate(item.purchased_at);
-
-                  return (
-                    <View key={item.id} style={styles.archivedCard}>
-                      <View style={styles.itemBody}>
-                        <Text
-                          style={[styles.archivedLine1, TABULAR_NUMS]}
-                          numberOfLines={1}
-                        >
-                          {foodName}
-                          {gramsText ? ` · ${gramsText}` : ''}
-                        </Text>
-                        <Text style={[styles.dateMeta, TABULAR_NUMS]} numberOfLines={1}>
-                          {[storeLabel, dateLabel].filter(Boolean).join(' · ')}
-                        </Text>
-                      </View>
-
-                      <Pressable
-                        style={({ pressed }) => [
-                          styles.restoreBtn,
-                          pressed && styles.pressed,
-                        ]}
-                        disabled={isBusy}
-                        onPress={() => void handleRestoreItem(item)}
-                      >
-                        {isBusy ? (
-                          <ActivityIndicator size="small" color={COLORS.brandDark} />
-                        ) : (
-                          <Text style={styles.restoreBtnText}>Khôi phục</Text>
-                        )}
-                      </Pressable>
-                    </View>
-                  );
-                })
-              : null}
-          </View>
-        ) : null}
-      </ScrollView>
-
-      {/* Thanh hành động nổi ở vùng ngón cái khi chọn nhiều nguyên liệu */}
-      {selectedCount > 0 ? (
-        <View style={styles.floatingBar}>
-          <View style={styles.floatingTopRow}>
-            <Text style={[styles.floatingCount, TABULAR_NUMS]}>
-              Đã chọn {selectedCount} món
-            </Text>
-            <Pressable hitSlop={8} onPress={clearSelection}>
-              <Text style={styles.clearSelectText}>Bỏ chọn</Text>
-            </Pressable>
-          </View>
-
-          <View style={styles.floatingActions}>
-            <Pressable
-              style={({ pressed }) => [
-                styles.mealActionBtn,
-                preparingDraft && styles.btnDisabled,
-                pressed && !preparingDraft && styles.pressed,
-              ]}
-              disabled={preparingDraft}
-              onPress={() => void handleOpenDraftFromSelection('meal')}
-            >
-              <Text style={[styles.mealActionText, TABULAR_NUMS]}>
-                Ghi bữa ăn ({selectedCount})
-              </Text>
-            </Pressable>
-
-            <Pressable
-              style={({ pressed }) => [
-                styles.cookActionBtn,
-                preparingDraft && styles.btnDisabled,
-                pressed && !preparingDraft && styles.pressed,
-              ]}
-              disabled={preparingDraft}
-              onPress={() => void handleOpenDraftFromSelection('cook')}
-            >
-              {preparingDraft ? (
-                <ActivityIndicator size="small" color="#FFFFFF" />
-              ) : (
-                <Text style={[styles.cookActionText, TABULAR_NUMS]}>
-                  Nấu Nồi ({selectedCount})
-                </Text>
-              )}
-            </Pressable>
-          </View>
-        </View>
-      ) : null}
+    <View style={[styles.screen, keyboardHeight > 0 && { paddingBottom: keyboardHeight }]}>
+      <PantryContent
+        activeItems={activeItems}
+        archivedItems={archivedItems}
+        selectedIds={selectedIds}
+        busyItemId={busyItemId}
+        preparingDraft={preparingDraft}
+        loading={loading}
+        dataReady={hasLoadedOnceRef.current}
+        refreshing={refreshing}
+        loadError={loadError}
+        actionError={errorMsg}
+        statusToast={statusToast}
+        onRefresh={() => void loadPantry('pull')}
+        onRetry={() => void loadPantry('initial')}
+        onScan={() => setCameraVisible(true)}
+        onToggle={toggleSelect}
+        onArchive={(item) => void handleArchiveItem(item)}
+        onRestore={(item) => void handleRestoreItem(item)}
+        onClearSelection={clearSelection}
+        onPrepare={(mode) => void handleOpenDraftFromSelection(mode)}
+      />
 
       {/* Modal chụp ảnh (mặc định mở chế độ Tem / Hóa đơn) */}
       <CameraCaptureModal
@@ -784,7 +572,7 @@ export function PantryScreen({
         saveError={confirmSaveError}
         onClearSaveError={() => setConfirmSaveError(null)}
         onCancel={() => {
-          if (!savingConfirm) setPendingConfirmParse(null);
+          if (!confirmSubmitRef.current) setPendingConfirmParse(null);
         }}
         onSave={(payload) => void handleSaveConfirmedMeal(payload)}
         onSavePot={(payload) => void handleSaveConfirmedPot(payload)}
@@ -794,347 +582,5 @@ export function PantryScreen({
 }
 
 const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: COLORS.canvas,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 18,
-    paddingTop: 10,
-    paddingBottom: 10,
-  },
-  headerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  title: {
-    fontSize: 22,
-    fontWeight: '900',
-    color: COLORS.ink,
-  },
-  countPill: {
-    backgroundColor: COLORS.brandSoft,
-    borderRadius: RADII.pill,
-    paddingHorizontal: 9,
-    paddingVertical: 2,
-  },
-  countPillText: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: COLORS.brandDark,
-  },
-  scanBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    backgroundColor: COLORS.brandSoft,
-    borderWidth: 1,
-    borderColor: COLORS.brandBorder,
-    borderRadius: RADII.pill,
-    paddingHorizontal: 13,
-    minHeight: 40,
-  },
-  miniCamBody: {
-    width: 17,
-    height: 13,
-    borderRadius: 3.5,
-    borderWidth: 1.7,
-    borderColor: COLORS.brandDark,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  miniCamLens: {
-    width: 5.5,
-    height: 5.5,
-    borderRadius: 3,
-    borderWidth: 1.5,
-    borderColor: COLORS.brandDark,
-  },
-  scanBtnText: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: COLORS.brandDark,
-  },
-  scroll: {
-    flex: 1,
-  },
-  content: {
-    paddingHorizontal: 16,
-    paddingTop: 4,
-    paddingBottom: 24,
-    gap: 10,
-  },
-  contentWithSelectionBar: {
-    paddingBottom: 118,
-  },
-  loadingWrap: {
-    paddingVertical: 40,
-    alignItems: 'center',
-  },
-  toastBox: {
-    backgroundColor: COLORS.brandSoft,
-    borderRadius: RADII.control,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-  },
-  toastText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: COLORS.brandDark,
-    textAlign: 'center',
-  },
-  errorBox: {
-    backgroundColor: COLORS.dangerSoft,
-    borderRadius: RADII.control,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-  },
-  errorText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: COLORS.danger,
-  },
-  emptyCard: {
-    backgroundColor: COLORS.surface,
-    borderRadius: RADII.card,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: 20,
-    alignItems: 'center',
-    gap: 8,
-  },
-  emptyTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: COLORS.ink,
-  },
-  emptyHint: {
-    fontSize: 13,
-    color: COLORS.inkMuted,
-    textAlign: 'center',
-    lineHeight: 19,
-  },
-  emptyBtn: {
-    marginTop: 4,
-    backgroundColor: COLORS.brand,
-    borderRadius: RADII.control,
-    paddingHorizontal: 16,
-    paddingVertical: 11,
-    minHeight: 44,
-    justifyContent: 'center',
-  },
-  emptyBtnText: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#FFFFFF',
-  },
-  itemCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 11,
-    backgroundColor: COLORS.surface,
-    borderRadius: RADII.card,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    paddingHorizontal: 12,
-    paddingVertical: 11,
-    minHeight: 62,
-  },
-  itemCardSelected: {
-    borderColor: COLORS.brand,
-    backgroundColor: COLORS.brandSoft,
-  },
-  checkCircle: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    borderWidth: 2,
-    borderColor: COLORS.borderStrong,
-    backgroundColor: COLORS.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  checkCircleActive: {
-    borderColor: COLORS.brand,
-    backgroundColor: COLORS.brand,
-  },
-  checkMark: {
-    fontSize: 13,
-    fontWeight: '900',
-    color: '#FFFFFF',
-  },
-  itemBody: {
-    flex: 1,
-    gap: 4,
-  },
-  itemLine1: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: COLORS.ink,
-  },
-  itemLine2: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  storePill: {
-    backgroundColor: COLORS.surfaceSubtle,
-    borderRadius: RADII.pill,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-  },
-  storePillText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: COLORS.inkSecondary,
-  },
-  dateMeta: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.inkMuted,
-  },
-  archiveBtn: {
-    backgroundColor: COLORS.surfaceSubtle,
-    borderRadius: RADII.pill,
-    paddingHorizontal: 11,
-    minHeight: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  archiveBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.inkSecondary,
-  },
-  archivedSection: {
-    marginTop: 6,
-    gap: 8,
-  },
-  archivedToggle: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: RADII.control,
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    minHeight: 46,
-  },
-  archivedToggleText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: COLORS.inkSecondary,
-  },
-  archivedCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: COLORS.surfaceSubtle,
-    borderRadius: RADII.card,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-  },
-  archivedLine1: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: COLORS.inkMuted,
-  },
-  restoreBtn: {
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.brandBorder,
-    borderRadius: RADII.pill,
-    paddingHorizontal: 11,
-    minHeight: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  restoreBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.brandDark,
-  },
-  floatingBar: {
-    position: 'absolute',
-    left: 12,
-    right: 12,
-    bottom: 10,
-    backgroundColor: COLORS.surface,
-    borderRadius: RADII.card,
-    borderWidth: 1,
-    borderColor: COLORS.brandBorder,
-    paddingHorizontal: 12,
-    paddingTop: 10,
-    paddingBottom: 12,
-    gap: 8,
-    shadowColor: '#0F172A',
-    shadowOpacity: 0.1,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 5,
-  },
-  floatingTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 2,
-  },
-  floatingCount: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: COLORS.ink,
-  },
-  clearSelectText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.inkMuted,
-  },
-  floatingActions: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  mealActionBtn: {
-    flex: 1,
-    minHeight: 46,
-    borderRadius: RADII.control,
-    backgroundColor: COLORS.brandSoft,
-    borderWidth: 1,
-    borderColor: COLORS.brandBorder,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 10,
-  },
-  mealActionText: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: COLORS.brandDark,
-  },
-  cookActionBtn: {
-    flex: 1.15,
-    minHeight: 46,
-    borderRadius: RADII.control,
-    backgroundColor: COLORS.brand,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 10,
-  },
-  cookActionText: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#FFFFFF',
-  },
-  btnDisabled: {
-    opacity: 0.55,
-  },
-  pressed: {
-    opacity: 0.82,
-  },
+  screen: { flex: 1, backgroundColor: COLORS.canvas },
 });

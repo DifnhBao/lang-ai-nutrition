@@ -2,21 +2,29 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
+  type ImageSourcePropType,
   Linking,
   Modal,
+  Platform,
   Pressable,
   SafeAreaView,
+  ScrollView,
+  StatusBar as NativeStatusBar,
   StyleSheet,
   Text,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
+import { StatusBar } from 'expo-status-bar';
+import { AppIcon } from '../components/illustrations';
+import { TYPOGRAPHY } from '../theme/typography';
 import {
   captureAndCompressFromCamera,
   deleteTempImageFile,
   type PreparedImagePayload,
 } from '../lib/media';
-import { COLORS, RADII, TABULAR_NUMS } from '../theme/tokens';
+import { COLORS, RADII, SPACE, TABULAR_NUMS } from '../theme/tokens';
 
 export type CameraCaptureMode = 'label' | 'receipt';
 
@@ -55,31 +63,39 @@ export function CameraCaptureModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const previewRef = useRef<PreparedImagePayload | null>(null);
-  previewRef.current = preview;
+  const captureRun = useRef(0);
+  const captureInFlight = useRef(false);
 
   // Khi mở modal, đặt đúng chế độ mặc định và xin quyền nhẹ nếu chưa từng hỏi
   useEffect(() => {
     if (!visible) {
+      captureRun.current += 1;
+      captureInFlight.current = false;
       setCameraReady(false);
       setTorchOn(false);
       setCapturing(false);
       setErrorMsg(null);
       if (previewRef.current) {
         deleteTempImageFile(previewRef.current.uri);
+        previewRef.current = null;
         setPreview(null);
       }
       return;
     }
 
     setMode(initialMode);
-    if (permission && !permission.granted && permission.canAskAgain) {
+  }, [visible, initialMode]);
+
+  useEffect(() => {
+    if (visible && permission && !permission.granted && permission.canAskAgain) {
       void requestPermission();
     }
-  }, [visible, initialMode, permission, requestPermission]);
+  }, [visible, permission, requestPermission]);
 
   // Dọn file tạm nếu modal unmount bất ngờ
   useEffect(() => {
     return () => {
+      captureRun.current += 1;
       if (previewRef.current) {
         deleteTempImageFile(previewRef.current.uri);
       }
@@ -87,9 +103,10 @@ export function CameraCaptureModal({
   }, []);
 
   const handleClose = () => {
-    if (capturing) return;
+    if (captureInFlight.current) return;
     if (preview) {
       deleteTempImageFile(preview.uri);
+      previewRef.current = null;
       setPreview(null);
     }
     setTorchOn(false);
@@ -97,32 +114,45 @@ export function CameraCaptureModal({
   };
 
   const handleTakePicture = async () => {
-    if (capturing || !cameraReady || !cameraRef.current) return;
+    if (captureInFlight.current || !cameraReady || !cameraRef.current) return;
+    captureInFlight.current = true;
+    const runId = ++captureRun.current;
     setCapturing(true);
     setErrorMsg(null);
     try {
       const prepared = await captureAndCompressFromCamera(cameraRef.current);
+      if (captureRun.current !== runId) {
+        deleteTempImageFile(prepared.uri);
+        return;
+      }
       setTorchOn(false);
+      setCameraReady(false);
+      previewRef.current = prepared;
       setPreview(prepared);
     } catch (err) {
+      if (captureRun.current !== runId) return;
       setErrorMsg(
         err instanceof Error ? err.message : 'Không chụp được ảnh. Vui lòng thử lại.',
       );
     } finally {
-      setCapturing(false);
+      if (captureRun.current === runId) {
+        captureInFlight.current = false;
+        setCapturing(false);
+      }
     }
   };
 
   const handleRetake = () => {
     if (preview) {
       deleteTempImageFile(preview.uri);
+      previewRef.current = null;
       setPreview(null);
     }
     setErrorMsg(null);
   };
 
   const handleConfirmPhoto = () => {
-    if (!preview) return;
+    if (!preview || !previewRef.current) return;
     const payload: CameraCaptureResult = {
       ...preview,
       hint: mode,
@@ -144,260 +174,326 @@ export function CameraCaptureModal({
 
   if (!visible) return null;
 
-  const isGranted = Boolean(permission?.granted);
-  const isReceiptMode = mode === 'receipt';
-
   return (
     <Modal
-      visible={visible}
-      animationType="slide"
+      visible
+      animationType="none"
       presentationStyle="fullScreen"
-      statusBarTranslucent={false}
+      statusBarTranslucent
       onRequestClose={handleClose}
     >
-      <SafeAreaView style={styles.root}>
-        {/* Thanh trên cùng: Đóng + Đèn pin */}
-        <View style={styles.topBar}>
+      <CameraCaptureView
+        mode={mode}
+        permission={permission}
+        cameraReady={cameraReady}
+        torchOn={torchOn}
+        capturing={capturing}
+        errorMsg={errorMsg}
+        preview={preview}
+        previewSource={preview ? { uri: preview.uri } : undefined}
+        onModeChange={(next) => {
+          setMode(next);
+          setErrorMsg(null);
+        }}
+        onClose={handleClose}
+        onToggleTorch={() => setTorchOn((value) => !value)}
+        onRequestPermission={() => void handleRequestPermission()}
+        onOpenSettings={() => void Linking.openSettings()}
+        onTakePicture={() => void handleTakePicture()}
+        onRetake={handleRetake}
+        onConfirmPhoto={handleConfirmPhoto}
+        camera={
+          <CameraView
+            ref={cameraRef}
+            style={StyleSheet.absoluteFill}
+            facing="back"
+            mode="picture"
+            enableTorch={torchOn}
+            onCameraReady={() => setCameraReady(true)}
+            onMountError={(event) => setErrorMsg(event.message || 'Không khởi động được máy ảnh.')}
+          />
+        }
+      />
+    </Modal>
+  );
+}
+
+interface CameraCaptureViewProps {
+  mode: CameraCaptureMode;
+  permission: { granted: boolean; canAskAgain: boolean } | null;
+  cameraReady: boolean;
+  torchOn: boolean;
+  capturing: boolean;
+  errorMsg: string | null;
+  preview?: Pick<PreparedImagePayload, 'width' | 'height' | 'sizeKb'> | null;
+  previewSource?: ImageSourcePropType;
+  onModeChange: (mode: CameraCaptureMode) => void;
+  onClose: () => void;
+  onToggleTorch: () => void;
+  onRequestPermission: () => void;
+  onOpenSettings: () => void;
+  onTakePicture: () => void;
+  onRetake: () => void;
+  onConfirmPhoto: () => void;
+  camera?: React.ReactNode;
+}
+
+export function CameraCaptureView({
+  mode, permission, cameraReady, torchOn, capturing, errorMsg, preview, previewSource,
+  onModeChange, onClose, onToggleTorch, onRequestPermission, onOpenSettings, onTakePicture,
+  onRetake, onConfirmPhoto, camera,
+}: CameraCaptureViewProps) {
+  const isGranted = Boolean(permission?.granted);
+  const isReceiptMode = mode === 'receipt';
+  const { width, fontScale } = useWindowDimensions();
+  const topInset = Platform.OS === 'android' ? NativeStatusBar.currentHeight ?? 0 : 0;
+  return (
+    <SafeAreaView style={styles.root}>
+      <StatusBar style="light" />
+      {/* Thanh trên cùng: Đóng + Đèn pin */}
+      <View style={[styles.topBar, { marginTop: topInset }]}>
+        <Pressable
+          style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityState={{ disabled: capturing }}
+          disabled={capturing}
+          accessibilityLabel="Đóng máy ảnh"
+        >
+          <AppIcon name="close" size={18} color={COLORS.inkOnForest} />
+        </Pressable>
+
+        <Text accessibilityRole="header" style={styles.topTitle}>
+          {preview
+            ? 'Xem lại ảnh'
+            : isReceiptMode
+              ? 'Chụp hóa đơn'
+              : 'Chụp nhãn'}
+        </Text>
+
+        {isGranted && !preview ? (
           <Pressable
-            style={({ pressed }) => [styles.iconBtn, pressed && styles.pressed]}
-            onPress={handleClose}
-            accessibilityLabel="Đóng máy ảnh"
+            style={({ pressed }) => [
+              styles.torchBtn,
+              torchOn && styles.torchBtnActive,
+              pressed && styles.pressed,
+            ]}
+            onPress={onToggleTorch}
+            accessibilityRole="button"
+            accessibilityState={{ selected: torchOn, disabled: capturing }}
+            disabled={capturing}
+            accessibilityLabel={torchOn ? 'Tắt đèn' : 'Bật đèn'}
           >
-            <Text style={styles.closeText}>✕</Text>
+            <Text style={[styles.torchText, torchOn && styles.torchTextActive]}>
+              {torchOn ? 'Đèn bật' : 'Đèn tắt'}
+            </Text>
           </Pressable>
+        ) : (
+          <View style={styles.topSpacer} />
+        )}
+      </View>
 
-          <Text style={styles.topTitle}>
-            {preview
-              ? 'Xem lại ảnh'
-              : isReceiptMode
-                ? 'Chụp hóa đơn'
-                : 'Chụp nhãn'}
-          </Text>
-
-          {isGranted && !preview ? (
+      {/* Thanh chọn mượt 2 chế độ: Nhãn dinh dưỡng | Tem / Hóa đơn */}
+      {!preview ? (
+        <View style={styles.modeBarWrap}>
+          <View style={styles.modeBar} accessibilityRole="tablist">
             <Pressable
-              style={({ pressed }) => [
-                styles.torchBtn,
-                torchOn && styles.torchBtnActive,
-                pressed && styles.pressed,
-              ]}
-              onPress={() => setTorchOn((v) => !v)}
-              accessibilityLabel={torchOn ? 'Tắt đèn' : 'Bật đèn'}
+              style={[styles.modePill, !isReceiptMode && styles.modePillActive]}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: !isReceiptMode, disabled: capturing }}
+              disabled={capturing}
+              onPress={() => onModeChange('label')}
             >
-              <Text style={[styles.torchText, torchOn && styles.torchTextActive]}>
-                {torchOn ? 'Đèn bật' : 'Đèn tắt'}
+              <Text
+                style={[
+                  styles.modeText,
+                  !isReceiptMode && styles.modeTextActive,
+                ]}
+              >
+                Nhãn dinh dưỡng
               </Text>
             </Pressable>
-          ) : (
-            <View style={styles.topSpacer} />
-          )}
-        </View>
 
-        {/* Thanh chọn mượt 2 chế độ: Nhãn dinh dưỡng | Tem / Hóa đơn */}
-        {!preview ? (
-          <View style={styles.modeBarWrap}>
-            <View style={styles.modeBar}>
-              <Pressable
-                style={[styles.modePill, !isReceiptMode && styles.modePillActive]}
-                onPress={() => {
-                  setMode('label');
-                  setErrorMsg(null);
-                }}
-              >
-                <Text
-                  style={[
-                    styles.modeText,
-                    !isReceiptMode && styles.modeTextActive,
-                  ]}
-                >
-                  Nhãn dinh dưỡng
-                </Text>
-              </Pressable>
-
-              <Pressable
-                style={[styles.modePill, isReceiptMode && styles.modePillActive]}
-                onPress={() => {
-                  setMode('receipt');
-                  setErrorMsg(null);
-                }}
-              >
-                <Text
-                  style={[
-                    styles.modeText,
-                    isReceiptMode && styles.modeTextActive,
-                  ]}
-                >
-                  Tem / Hóa đơn
-                </Text>
-              </Pressable>
-            </View>
-          </View>
-        ) : null}
-
-        {/* Khu vực nội dung chính */}
-        {!permission ? (
-          <View style={styles.centerCardWrap}>
-            <ActivityIndicator size="large" color={COLORS.brand} />
-          </View>
-        ) : !isGranted ? (
-          <View style={styles.centerCardWrap}>
-            <View style={styles.permissionCard}>
-              <View style={styles.camBadge}>
-                <View style={styles.camGlyphBody}>
-                  <View style={styles.camGlyphLens} />
-                </View>
-              </View>
-              <Text style={styles.permTitle}>Cho phép dùng máy ảnh</Text>
-              <Text style={styles.permSub}>
-                Chụp bảng dinh dưỡng hoặc tem cân, hóa đơn đi chợ để lưu nhanh vào LẠNG.
-              </Text>
-
-              {errorMsg ? (
-                <Text style={styles.permError}>{errorMsg}</Text>
-              ) : null}
-
-              {permission.canAskAgain ? (
-                <Pressable
-                  style={({ pressed }) => [styles.permBtn, pressed && styles.pressed]}
-                  onPress={() => void handleRequestPermission()}
-                >
-                  <Text style={styles.permBtnText}>Cho phép Camera</Text>
-                </Pressable>
-              ) : (
-                <Pressable
-                  style={({ pressed }) => [styles.permBtn, pressed && styles.pressed]}
-                  onPress={() => void Linking.openSettings()}
-                >
-                  <Text style={styles.permBtnText}>Mở Cài đặt máy</Text>
-                </Pressable>
-              )}
-            </View>
-          </View>
-        ) : preview ? (
-          /* Bước xem lại ảnh đã nén trước khi gửi AI */
-          <View style={styles.stage}>
-            <View style={styles.previewFrame}>
-              <Image
-                source={{ uri: preview.uri }}
-                style={styles.previewImage}
-                resizeMode="contain"
-              />
-            </View>
-
-            <View style={styles.reviewFooter}>
-              <Text style={[styles.reviewHint, TABULAR_NUMS]}>
-                {isReceiptMode
-                  ? 'Tên món và khối lượng trên hóa đơn đã rõ nét chưa?'
-                  : 'Chữ số trên bảng dinh dưỡng đã rõ nét chưa?'}
-              </Text>
-              {__DEV__ ? (
-                <Text style={[styles.devMetaText, TABULAR_NUMS]}>
-                  {preview.width}×{preview.height}px · {preview.sizeKb} KB
-                </Text>
-              ) : null}
-
-              <View style={styles.reviewActions}>
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.retakeBtn,
-                    pressed && styles.pressed,
-                  ]}
-                  onPress={handleRetake}
-                >
-                  <Text style={styles.retakeBtnText}>Chụp lại</Text>
-                </Pressable>
-
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.confirmBtn,
-                    pressed && styles.pressed,
-                  ]}
-                  onPress={handleConfirmPhoto}
-                >
-                  <Text style={styles.confirmBtnText}>
-                    {isReceiptMode ? 'Đọc hóa đơn' : 'Đọc nhãn'}
-                  </Text>
-                </Pressable>
-              </View>
-            </View>
-          </View>
-        ) : (
-          /* Camera live + khung căn tự co giãn + nút chụp lớn ở vùng ngón cái */
-          <View style={styles.stage}>
-            <View style={styles.cameraContainer}>
-              <CameraView
-                ref={cameraRef}
-                style={StyleSheet.absoluteFill}
-                facing="back"
-                mode="picture"
-                enableTorch={torchOn}
-                onCameraReady={() => setCameraReady(true)}
-                onMountError={(e) =>
-                  setErrorMsg(e.message || 'Không khởi động được máy ảnh.')
-                }
-              />
-
-              {/* Khung căn gọn (4 góc bằng View thuần RN; rộng & dài hơn cho hóa đơn) */}
-              <View
+            <Pressable
+              style={[styles.modePill, isReceiptMode && styles.modePillActive]}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: isReceiptMode, disabled: capturing }}
+              disabled={capturing}
+              onPress={() => onModeChange('receipt')}
+            >
+              <Text
                 style={[
-                  styles.overlayWrap,
-                  isReceiptMode && styles.overlayWrapReceipt,
+                  styles.modeText,
+                  isReceiptMode && styles.modeTextActive,
                 ]}
-                pointerEvents="none"
               >
-                <View
-                  style={[
-                    styles.guideBox,
-                    isReceiptMode && styles.guideBoxReceipt,
-                  ]}
-                >
-                  <View style={[styles.corner, styles.cornerTL]} />
-                  <View style={[styles.corner, styles.cornerTR]} />
-                  <View style={[styles.corner, styles.cornerBL]} />
-                  <View style={[styles.corner, styles.cornerBR]} />
-                </View>
-                <View style={styles.guidePill}>
-                  <Text style={styles.guideText}>
-                    {isReceiptMode
-                      ? 'Căn rõ tên món và khối lượng'
-                      : 'Căn bảng dinh dưỡng vào khung'}
-                  </Text>
-                </View>
-              </View>
+                Hóa đơn / Tem cân
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
+
+      {/* Khu vực nội dung chính */}
+      {!permission ? (
+        <View style={styles.centerCardWrap}>
+          <ActivityIndicator color={COLORS.lime} />
+          <Text style={styles.reviewHint}>Đang kiểm tra quyền máy ảnh…</Text>
+        </View>
+      ) : !isGranted ? (
+        <ScrollView contentContainerStyle={styles.centerCardWrap}>
+          <View style={styles.permissionCard}>
+            <View style={styles.camBadge}>
+              <AppIcon name="camera" size={26} color={COLORS.forest} />
             </View>
+            <Text style={styles.permTitle}>Cho phép dùng máy ảnh</Text>
+            <Text style={styles.permSub}>
+              Chụp bảng dinh dưỡng hoặc tem cân, hóa đơn đi chợ để lưu nhanh vào LẠNG.
+            </Text>
 
             {errorMsg ? (
-              <View style={styles.cameraErrorBar}>
-                <Text style={styles.cameraErrorText}>{errorMsg}</Text>
-              </View>
+              <Text style={styles.permError}>{errorMsg}</Text>
             ) : null}
 
-            <View style={styles.shutterZone}>
+            {permission.canAskAgain ? (
+              <Pressable
+                style={({ pressed }) => [styles.permBtn, pressed && styles.pressed]}
+                onPress={onRequestPermission}
+                accessibilityRole="button"
+              >
+                <Text style={styles.permBtnText}>Cho phép Camera</Text>
+              </Pressable>
+            ) : (
+              <Pressable
+                style={({ pressed }) => [styles.permBtn, pressed && styles.pressed]}
+                onPress={onOpenSettings}
+                accessibilityRole="button"
+              >
+                <Text style={styles.permBtnText}>Mở Cài đặt máy</Text>
+              </Pressable>
+            )}
+          </View>
+        </ScrollView>
+      ) : preview ? (
+        /* Bước xem lại ảnh đã nén trước khi gửi AI */
+        <View style={styles.stage}>
+          <View style={styles.previewFrame}>
+            <Image
+              source={previewSource}
+              fadeDuration={0}
+              style={styles.previewImage}
+              resizeMode="contain"
+            />
+          </View>
+
+          <View style={styles.reviewFooter}>
+            <Text style={[styles.reviewHint, TABULAR_NUMS]}>
+              {isReceiptMode
+                ? 'Tên món và khối lượng trên hóa đơn đã rõ nét chưa?'
+                : 'Chữ số trên bảng dinh dưỡng đã rõ nét chưa?'}
+            </Text>
+            {__DEV__ ? (
+              <Text style={[styles.devMetaText, TABULAR_NUMS]}>
+                {preview.width}×{preview.height}px · {preview.sizeKb} KB
+              </Text>
+            ) : null}
+
+            <View style={[styles.reviewActions, width / fontScale < 270 && styles.stacked]}>
               <Pressable
                 style={({ pressed }) => [
-                  styles.shutterOuter,
-                  (!cameraReady || capturing) && styles.shutterDisabled,
-                  pressed && cameraReady && !capturing && styles.shutterPressed,
+                  styles.retakeBtn,
+                  pressed && styles.pressed,
                 ]}
-                disabled={!cameraReady || capturing}
-                onPress={() => void handleTakePicture()}
-                accessibilityLabel={
-                  isReceiptMode
-                    ? 'Chụp ảnh tem cân hoặc hóa đơn'
-                    : 'Chụp ảnh nhãn dinh dưỡng'
-                }
+                onPress={onRetake}
+                accessibilityRole="button"
               >
-                <View style={styles.shutterInner}>
-                  {capturing ? (
-                    <ActivityIndicator size="small" color={COLORS.brandDark} />
-                  ) : null}
-                </View>
+                <Text style={styles.retakeBtnText}>Chụp lại</Text>
+              </Pressable>
+
+              <Pressable
+                style={({ pressed }) => [
+                  styles.confirmBtn,
+                  pressed && styles.pressed,
+                ]}
+                onPress={onConfirmPhoto}
+                accessibilityRole="button"
+              >
+                <Text style={styles.confirmBtnText}>
+                  {isReceiptMode ? 'Đọc hóa đơn' : 'Đọc nhãn'}
+                </Text>
               </Pressable>
             </View>
           </View>
-        )}
-      </SafeAreaView>
-    </Modal>
+        </View>
+      ) : (
+        /* Camera live + khung căn tự co giãn + nút chụp lớn ở vùng ngón cái */
+        <View style={styles.stage}>
+          <View style={styles.cameraContainer}>
+            {camera}
+
+            {/* Khung căn gọn (4 góc bằng View thuần RN; rộng & dài hơn cho hóa đơn) */}
+            <View
+              style={[
+                styles.overlayWrap,
+                isReceiptMode && styles.overlayWrapReceipt,
+              ]}
+              pointerEvents="none"
+            >
+              <View
+                style={[
+                  styles.guideBox,
+                  isReceiptMode && styles.guideBoxReceipt,
+                ]}
+              >
+                <View style={[styles.corner, styles.cornerTL]} />
+                <View style={[styles.corner, styles.cornerTR]} />
+                <View style={[styles.corner, styles.cornerBL]} />
+                <View style={[styles.corner, styles.cornerBR]} />
+              </View>
+              <View style={styles.guidePill}>
+                <Text style={styles.guideText}>
+                  {isReceiptMode
+                    ? 'Căn rõ tên món và khối lượng'
+                    : 'Căn bảng dinh dưỡng vào khung'}
+                </Text>
+              </View>
+            </View>
+          </View>
+
+          {errorMsg ? (
+            <View style={styles.cameraErrorBar}>
+              <Text style={styles.cameraErrorText}>{errorMsg}</Text>
+            </View>
+          ) : null}
+
+          <View style={styles.shutterZone}>
+            <Pressable
+              style={({ pressed }) => [
+                styles.shutterOuter,
+                (!cameraReady || capturing) && styles.shutterDisabled,
+                pressed && cameraReady && !capturing && styles.shutterPressed,
+              ]}
+              disabled={!cameraReady || capturing}
+              onPress={onTakePicture}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !cameraReady || capturing, busy: capturing }}
+              accessibilityLabel={
+                isReceiptMode
+                  ? 'Chụp ảnh tem cân hoặc hóa đơn'
+                  : 'Chụp ảnh nhãn dinh dưỡng'
+              }
+            >
+              <View style={styles.shutterInner}>
+                {capturing ? (
+                  <ActivityIndicator size="small" color={COLORS.brandDark} />
+                ) : null}
+              </View>
+            </Pressable>
+            {capturing ? <Text style={styles.reviewHint} accessibilityLiveRegion="polite">Đang chuẩn bị ảnh…</Text> : null}
+          </View>
+        </View>
+      )}
+    </SafeAreaView>
   );
 }
 
@@ -407,7 +503,7 @@ const CORNER_THICKNESS = 3.5;
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: '#111613',
+    backgroundColor: '#14231B',
   },
   topBar: {
     flexDirection: 'row',
@@ -425,23 +521,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  closeText: {
-    color: '#FFFFFF',
-    fontSize: 18,
-    fontWeight: '700',
-  },
   topTitle: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '800',
+    ...TYPOGRAPHY.sectionTitle,
+    color: COLORS.inkOnForest,
+    flex: 1,
+    textAlign: 'center',
+    marginHorizontal: SPACE.sm,
   },
   topSpacer: {
     width: 72,
   },
   torchBtn: {
     minWidth: 72,
-    height: 44,
+    minHeight: 44,
+    maxWidth: 96,
     paddingHorizontal: 12,
+    paddingVertical: 4,
     borderRadius: RADII.pill,
     backgroundColor: 'rgba(255,255,255,0.14)',
     alignItems: 'center',
@@ -472,7 +567,7 @@ const styles = StyleSheet.create({
   },
   modePill: {
     flex: 1,
-    minHeight: 40,
+    minHeight: 44,
     borderRadius: RADII.pill,
     flexDirection: 'row',
     alignItems: 'center',
@@ -481,15 +576,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
   },
   modePillActive: {
-    backgroundColor: COLORS.brand,
+    backgroundColor: COLORS.sage,
   },
   modeText: {
-    fontSize: 13,
+    ...TYPOGRAPHY.captionStrong,
+    textAlign: 'center',
     fontWeight: '800',
     color: 'rgba(255,255,255,0.75)',
   },
   modeTextActive: {
-    color: '#FFFFFF',
+    color: COLORS.forest,
   },
   stage: {
     flex: 1,
@@ -518,6 +614,7 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   guideBox: {
+    flexShrink: 1,
     width: '100%',
     maxWidth: 310,
     aspectRatio: 0.78,
@@ -532,7 +629,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     width: CORNER_SIZE,
     height: CORNER_SIZE,
-    borderColor: '#FFFFFF',
+    borderColor: COLORS.lime,
   },
   cornerTL: {
     top: 0,
@@ -588,8 +685,9 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   shutterZone: {
-    paddingTop: 18,
-    paddingBottom: 24,
+    paddingTop: SPACE.md,
+    paddingBottom: SPACE.xxl,
+    gap: SPACE.xs,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -598,7 +696,7 @@ const styles = StyleSheet.create({
     height: 76,
     borderRadius: 38,
     borderWidth: 4,
-    borderColor: '#FFFFFF',
+    borderColor: COLORS.lime,
     alignItems: 'center',
     justifyContent: 'center',
     padding: 4,
@@ -615,7 +713,7 @@ const styles = StyleSheet.create({
     opacity: 0.45,
   },
   shutterPressed: {
-    transform: [{ scale: 0.94 }],
+    opacity: 0.75,
   },
   previewFrame: {
     flex: 1,
@@ -647,6 +745,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     marginTop: -6,
   },
+  stacked: { flexDirection: 'column' },
   reviewActions: {
     flexDirection: 'row',
     gap: 10,
@@ -678,7 +777,9 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   centerCardWrap: {
-    flex: 1,
+    flexGrow: 1,
+    gap: SPACE.md,
+    paddingVertical: SPACE.md,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 24,
@@ -698,22 +799,6 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.brandSoft,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  camGlyphBody: {
-    width: 26,
-    height: 20,
-    borderRadius: 5,
-    borderWidth: 2.2,
-    borderColor: COLORS.brandDark,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  camGlyphLens: {
-    width: 9,
-    height: 9,
-    borderRadius: 5,
-    borderWidth: 2,
-    borderColor: COLORS.brandDark,
   },
   permTitle: {
     fontSize: 18,

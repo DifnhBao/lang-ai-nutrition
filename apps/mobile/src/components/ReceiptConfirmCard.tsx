@@ -1,17 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Animated,
-  Image,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import type { PantryStore } from '../shared/schemas/domain';
 import type { FoodCandidate, ParseResponse } from '../shared/schemas/parse';
@@ -24,24 +20,31 @@ import {
   updateReceiptItemGrams,
   type EditableReceiptItem,
 } from '../lib/pantryDraft';
-import { useKeyboardHeight } from '../lib/useKeyboardHeight';
-import { COLORS, RADII, TABULAR_NUMS } from '../theme/tokens';
+import { COLORS, formatViDecimal, formatViNumber, RADII, TABULAR_NUMS } from '../theme/tokens';
+import { TYPOGRAPHY } from '../theme/typography';
+import { PrimaryButton, StatusBanner } from './ui';
+import { PhotoReviewModal } from './PhotoReviewModal';
+import { FoodIllustration, AppIcon } from './illustrations';
+import { pantryIngredientAsset } from '../lib/pantryPresentation';
 
 export interface SaveReceiptToPantryPayload {
   store: PantryStore;
   items: CommitPantryItemDraft[];
 }
 
+export type ReceiptAction = 'pantry' | 'cook';
+
 interface ReceiptConfirmCardProps {
   visible: boolean;
   loading?: boolean;
   parseResult: ParseResponse | null;
   imageUri?: string | null;
-  saving: boolean;
+  saving: ReceiptAction | null;
   saveError?: string | null;
   onCancel: () => void;
   onSaveToPantry: (payload: SaveReceiptToPantryPayload) => void;
   onCookNow: (rows: EditableReceiptItem[]) => void;
+  searchFoods?: typeof searchFoodsLocalOrRemote;
   onSubmitEval?: (expected: Record<string, unknown>) => Promise<void>;
 }
 
@@ -64,11 +67,12 @@ export function ReceiptConfirmCard({
   loading = false,
   parseResult,
   imageUri,
-  saving: savingToDatabase,
+  saving: submissionAction,
   saveError,
   onCancel,
   onSaveToPantry,
   onCookNow,
+  searchFoods = searchFoodsLocalOrRemote,
   onSubmitEval,
 }: ReceiptConfirmCardProps) {
   const [store, setStore] = useState<PantryStore>('other');
@@ -82,37 +86,17 @@ export function ReceiptConfirmCard({
   const [validationErr, setValidationErr] = useState<string | null>(null);
   const [evalStatus, setEvalStatus] = useState<'idle' | 'submitting' | 'sent'>('idle');
   const evalBusyRef = useRef(false);
-  const saving = savingToDatabase || evalStatus === 'submitting';
+  const saving = Boolean(submissionAction) || evalStatus === 'submitting';
   const close = () => { if (!saving && !evalBusyRef.current) onCancel(); };
   const [evalError, setEvalError] = useState<string | null>(null);
 
-  const keyboardHeight = useKeyboardHeight();
-  const pulseAnim = useRef(new Animated.Value(0.45)).current;
+  const { width, fontScale } = useWindowDimensions();
+  const stackActions = width / fontScale < 290;
   const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const searchRunIdRef = useRef(0);
 
   const isSkeleton = loading && !parseResult;
   const question = parseResult?.questions?.[0];
-
-  useEffect(() => {
-    if (!isSkeleton) return;
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulseAnim, {
-          toValue: 1,
-          duration: 650,
-          useNativeDriver: true,
-        }),
-        Animated.timing(pulseAnim, {
-          toValue: 0.45,
-          duration: 650,
-          useNativeDriver: true,
-        }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [isSkeleton, pulseAnim]);
 
   useEffect(() => {
     return () => {
@@ -123,6 +107,8 @@ export function ReceiptConfirmCard({
   }, []);
 
   useEffect(() => {
+    searchRunIdRef.current += 1;
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
     if (parseResult) {
       const detected = parseResult.store_detected ?? 'other';
       setStore(detected === 'bhx' || detected === 'maxidi' ? detected : 'other');
@@ -215,18 +201,18 @@ export function ReceiptConfirmCard({
       clearTimeout(searchTimerRef.current);
     }
 
+    const runId = ++searchRunIdRef.current;
     const trimmed = text.trim();
     if (!trimmed) {
       setSearchResultsByRow((prev) => ({ ...prev, [localId]: [] }));
-      setSearchingRowId((cur) => (cur === localId ? null : cur));
+      setSearchingRowId(null);
       return;
     }
 
-    const runId = ++searchRunIdRef.current;
     setSearchingRowId(localId);
 
     searchTimerRef.current = setTimeout(() => {
-      void searchFoodsLocalOrRemote(trimmed, 8)
+      void searchFoods(trimmed, 8)
         .then((results) => {
           if (searchRunIdRef.current !== runId) return;
           setSearchResultsByRow((prev) => ({ ...prev, [localId]: results }));
@@ -339,526 +325,363 @@ export function ReceiptConfirmCard({
   if (!visible) return null;
 
   return (
-    <Modal
-      visible={visible}
-      animationType="slide"
-      transparent
-      statusBarTranslucent
-      onRequestClose={close}
+    <PhotoReviewModal
+      title={isSkeleton ? 'Đang đọc hóa đơn…' : 'Xác nhận hóa đơn'}
+      description={!isSkeleton ? (
+        <View style={styles.badgeRow}>
+          <Text style={styles.storeTagText}>{getPantryStoreLabel(store)}</Text>
+          <Text style={[styles.countText, TABULAR_NUMS]}>{rows.length} nguyên liệu</Text>
+          {learnedCount > 0 ? <Text style={styles.learnBadgeText}>Sẽ nhớ {learnedCount} viết tắt</Text> : null}
+        </View>
+      ) : undefined}
+      imageUri={imageUri}
+      loadingLabel={isSkeleton ? 'Đang tách tên và khối lượng nguyên liệu' : undefined}
+      busy={saving}
+      onClose={close}
     >
-      <KeyboardAvoidingView
-        style={[
-          styles.backdrop,
-          Platform.OS === 'android' &&
-            keyboardHeight > 0 && { paddingBottom: keyboardHeight },
-        ]}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      <ScrollView
+        style={styles.listScroll}
+        contentContainerStyle={styles.listContent}
+        keyboardShouldPersistTaps="handled"
       >
-        <View style={styles.sheet}>
-          <View style={styles.grabber} />
+        <Text style={TYPOGRAPHY.bodyStrong}>Cửa hàng</Text>
+        <View style={styles.storePickerRow} accessibilityRole="radiogroup">
+          {STORE_OPTIONS.map(({ value, label }) => (
+            <Pressable
+              key={value}
+              style={[styles.storePill, store === value && styles.storePillActive]}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: store === value, disabled: saving }}
+              disabled={saving}
+              onPress={() => setStore(value)}
+            >
+              <Text style={[styles.storePillText, store === value && styles.storePillTextActive]}>{label}</Text>
+            </Pressable>
+          ))}
+        </View>
+        {question ? <StatusBanner variant="warning" message={question} /> : null}
+        {rows.length === 0 ? (
+          <View style={styles.emptyBox}>
+            <Text style={styles.emptyTitle}>
+              Chưa đọc được nguyên liệu nào
+            </Text>
+            <Text style={styles.emptySub}>
+              Hãy chụp gần phần danh sách thực phẩm trên hóa đơn hơn.
+            </Text>
+          </View>
+        ) : (
+          rows.map((row) => {
+            const expanded = Boolean(expandedRows[row.localId]);
+            const isUnmatched = !row.selectedFoodId;
+            const searchQuery = searchByRow[row.localId] ?? '';
+            const searchResults = searchResultsByRow[row.localId] ?? [];
+            const isSearching = searchingRowId === row.localId;
+            const food = !isUnmatched && row.confidence >= 0.65 ? row.selectedCandidate : null;
 
-          {/* Header gọn */}
-          <View style={styles.headerRow}>
-            <View style={styles.headerLeft}>
-              {imageUri ? (
-                <Image
-                  source={{ uri: imageUri }}
-                  style={styles.thumb}
-                  resizeMode="cover"
-                />
-              ) : null}
-              <View style={styles.headerTitles}>
-                <Text style={styles.sheetTitle}>
-                  {isSkeleton ? 'Đang đọc hóa đơn...' : 'Xác nhận đồ mua'}
-                </Text>
-                {!isSkeleton ? (
-                  <View style={styles.badgeRow}>
-                    <View style={styles.storeTag}>
-                      <Text style={styles.storeTagText}>
-                        {getPantryStoreLabel(store)}
+            return (
+              <View
+                key={row.localId}
+                style={[
+                  styles.itemCard,
+                  isUnmatched && styles.itemCardAmber,
+                ]}
+              >
+                <View style={styles.summaryRow}>
+                  <Pressable
+                    style={styles.itemSummary}
+                    onPress={() => toggleExpand(row.localId)}
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded, disabled: saving }}
+                    disabled={saving}
+                  >
+                    <FoodIllustration
+                      name={food?.name_vi}
+                      assetId={food ? pantryIngredientAsset({
+                        name: food.name_vi, state: food.state, source: food.source,
+                      }) : 'fallback_packaged_item'}
+                      size={44}
+                    />
+                    <View style={styles.summaryCopy}>
+                      <Text style={[TYPOGRAPHY.cardTitle, isUnmatched && styles.warnPillText]}>
+                        {row.selectedCandidate?.name_vi ?? 'Chưa khớp món'}
                       </Text>
-                    </View>
-                    <Text style={[styles.countText, TABULAR_NUMS]}>
-                      {rows.length} món
-                    </Text>
-                    {learnedCount > 0 ? (
-                      <View style={styles.learnBadge}>
-                        <Text style={styles.learnBadgeText}>
-                          Nhớ {learnedCount} viết tắt
+                      {row.rawLabel ? <Text style={TYPOGRAPHY.caption}>Trên hóa đơn · {row.rawLabel}</Text> : null}
+                      <Text style={[TYPOGRAPHY.bodyStrong, TABULAR_NUMS]}>
+                        {Number.isInteger(row.grams) ? formatViNumber(row.grams) : formatViDecimal(row.grams)} g
+                      </Text>
+                      {isUnmatched || row.confidence < 0.65 ? (
+                        <Text style={styles.warnPillText}>
+                          {isUnmatched ? 'Chọn món khớp' : 'Kiểm tra lại dòng này'}
                         </Text>
+                      ) : null}
+                      {row.learnReceiptAlias ? <Text style={styles.rememberPillText}>Sẽ ghi nhớ viết tắt</Text> : null}
+                    </View>
+                    <Text style={styles.editLink}>{expanded ? 'Xong' : 'Sửa'}</Text>
+                  </Pressable>
+                  {!expanded ? (
+                    <Pressable
+                      style={styles.quickDeleteBtn}
+                      disabled={saving}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Xóa ${row.rawLabel || row.selectedCandidate?.name_vi || 'dòng'}`}
+                      onPress={() => handleDeleteRow(row.localId)}
+                    >
+                      <AppIcon name="close" size={16} color={COLORS.inkSecondary} />
+                    </Pressable>
+                  ) : null}
+                </View>
+
+                {/* Ngăn sửa mở rộng: chỉnh gram + chọn top 3 + tìm nhanh trong DB */}
+                {expanded ? (
+                  <View style={styles.drawer}>
+                    <View style={styles.drawerRow}>
+                      <View style={styles.stepper}>
+                        <Pressable
+                          style={styles.stepBtn}
+                          accessibilityRole="button"
+                          disabled={saving}
+                          accessibilityLabel="Giảm 50 gam"
+                          onPress={() => handleStepGrams(row.localId, -50)}
+                        >
+                          <Text style={styles.stepBtnText}>−50</Text>
+                        </Pressable>
+                        <View style={styles.gramInputWrap}>
+                          <TextInput
+                            editable={!saving}
+                            accessibilityLabel={`Khối lượng (g) · ${row.rawLabel}`}
+                            style={[styles.gramInput, TABULAR_NUMS]}
+                            value={row.gramsText}
+                            onChangeText={(t) =>
+                              handleGramsChange(row.localId, t)
+                            }
+                            keyboardType="decimal-pad"
+                            selectTextOnFocus
+                          />
+                          <Text style={styles.gramUnit}>g</Text>
+                        </View>
+                        <Pressable
+                          style={styles.stepBtn}
+                          accessibilityRole="button"
+                          disabled={saving}
+                          accessibilityLabel="Tăng 50 gam"
+                          onPress={() => handleStepGrams(row.localId, 50)}
+                        >
+                          <Text style={styles.stepBtnText}>+50</Text>
+                        </Pressable>
+                      </View>
+
+                      <Pressable
+                        style={styles.deleteBtn}
+                        accessibilityRole="button"
+                        disabled={saving}
+                        onPress={() => handleDeleteRow(row.localId)}
+                      >
+                        <Text style={styles.deleteBtnText}>Xóa</Text>
+                      </Pressable>
+                    </View>
+
+                    {/* Top 3 ứng viên */}
+                    {row.candidates.length > 0 ? (
+                      <View style={styles.candSection}>
+                        <Text style={styles.candLabel}>Gợi ý khớp</Text>
+                        <View style={styles.candWrap}>
+                          {row.candidates.slice(0, 3).map((cand) => {
+                            const selected =
+                              cand.food_id === row.selectedFoodId;
+                            return (
+                              <Pressable
+                                key={cand.food_id}
+                                accessibilityRole="button"
+                                accessibilityState={{ selected, disabled: saving }}
+                                disabled={saving}
+                                style={[
+                                  styles.candChip,
+                                  selected && styles.candChipSelected,
+                                ]}
+                                onPress={() =>
+                                  handlePickCandidate(row.localId, cand)
+                                }
+                              >
+                                <Text
+                                  style={[
+                                    styles.candChipText,
+                                    selected && styles.candChipTextSelected,
+                                  ]}
+                                >
+                                  {cand.name_vi}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
                       </View>
                     ) : null}
+
+                    {/* Tìm nhanh trong bảng foods khi top 3 chưa đúng */}
+                    <View style={styles.searchSection}>
+                      <View style={styles.searchInputWrap}>
+                        <TextInput
+                          editable={!saving}
+                          style={styles.searchInput}
+                          accessibilityLabel="Tìm thực phẩm thay thế"
+                          value={searchQuery}
+                          onChangeText={(t) =>
+                            handleSearchChange(row.localId, t)
+                          }
+                          placeholder="Tìm món khác trong danh mục..."
+                          placeholderTextColor={COLORS.inkSubtle}
+                          autoCorrect={false}
+                        />
+                        {isSearching ? (
+                          <ActivityIndicator
+                            size="small"
+                            color={COLORS.brand}
+                          />
+                        ) : searchQuery.length > 0 ? (
+                          <Pressable
+                            style={styles.clearSearch}
+                            accessibilityRole="button"
+                            accessibilityLabel="Xóa tìm kiếm"
+                            disabled={saving}
+                            onPress={() =>
+                              handleSearchChange(row.localId, '')
+                            }
+                          >
+                            <Text style={styles.clearSearchText}>✕</Text>
+                          </Pressable>
+                        ) : null}
+                      </View>
+
+                      {searchQuery.trim().length > 0 ? (
+                        searchResults.length > 0 ? (
+                          <View style={styles.candWrap}>
+                            {searchResults.map((cand) => {
+                              const selected =
+                                cand.food_id === row.selectedFoodId;
+                              return (
+                                <Pressable
+                                  key={`srch-${cand.food_id}`}
+                                  accessibilityRole="button"
+                                  accessibilityState={{ selected, disabled: saving }}
+                                  disabled={saving}
+                                  style={[
+                                    styles.candChip,
+                                    selected && styles.candChipSelected,
+                                  ]}
+                                  onPress={() =>
+                                    handlePickCandidate(row.localId, cand)
+                                  }
+                                >
+                                  <Text
+                                    style={[
+                                      styles.candChipText,
+                                      selected &&
+                                        styles.candChipTextSelected,
+                                    ]}
+                                  >
+                                    {cand.name_vi} · {Math.round(cand.per_100g.kcal)}
+                                  </Text>
+                                </Pressable>
+                              );
+                            })}
+                          </View>
+                        ) : !isSearching ? (
+                          <Text style={styles.noSearchResult}>
+                            Không tìm thấy món phù hợp
+                          </Text>
+                        ) : null
+                      ) : null}
+                    </View>
                   </View>
                 ) : null}
               </View>
-            </View>
-
+            );
+          })
+        )}
+        {/* Nút opt-in "Đưa vào bộ eval" */}
+        {onSubmitEval && parseResult ? (
+          <View style={styles.evalWrap}>
             <Pressable
-              style={styles.closeBtn}
-              disabled={saving}
-              onPress={close}
-              accessibilityLabel="Đóng thẻ hóa đơn"
+              style={({ pressed }) => [
+                styles.evalBtn,
+                evalStatus === 'sent' && styles.evalBtnSent,
+                pressed && evalStatus === 'idle' && styles.pressed,
+              ]}
+              accessibilityRole="button"
+              accessibilityState={{ busy: evalStatus === 'submitting', disabled: evalStatus !== 'idle' || saving }}
+              disabled={evalStatus !== 'idle' || saving}
+              onPress={() => void handleSubmitEvalPress()}
             >
-              <Text style={styles.closeBtnText}>✕</Text>
+              {evalStatus === 'submitting' ? (
+                <ActivityIndicator size="small" color={COLORS.inkSecondary} />
+              ) : (
+                <Text
+                  style={[
+                    styles.evalBtnText,
+                    evalStatus === 'sent' && styles.evalBtnTextSent,
+                  ]}
+                >
+                  {evalStatus === 'sent'
+                    ? '✓ Đã gửi vào bộ eval'
+                    : 'Đưa vào bộ eval'}
+                </Text>
+              )}
             </Pressable>
-          </View>
-
-          {isSkeleton ? (
-            <View style={styles.skeletonWrap}>
-              <Animated.View style={[styles.skelPillRow, { opacity: pulseAnim }]}>
-                <View style={styles.skelPill} />
-                <View style={styles.skelPill} />
-                <View style={styles.skelPill} />
-              </Animated.View>
-              <Animated.View style={[styles.skelRow, { opacity: pulseAnim }]} />
-              <Animated.View style={[styles.skelRow, { opacity: pulseAnim }]} />
-              <Animated.View style={[styles.skelRowShort, { opacity: pulseAnim }]} />
-              <Text style={styles.skelCaption}>
-                Đang tách nguyên liệu & khối lượng...
+            {evalError ? (
+              <Text style={styles.evalErrText} numberOfLines={2}>
+                {evalError}
               </Text>
-            </View>
-          ) : (
-            <>
-              {/* Chọn nhanh chuỗi siêu thị */}
-              <View style={styles.storePickerRow}>
-                {STORE_OPTIONS.map((opt) => {
-                  const active = store === opt.value;
-                  return (
-                    <Pressable
-                      key={opt.value}
-                      style={[
-                        styles.storePill,
-                        active && styles.storePillActive,
-                      ]}
-                      onPress={() => setStore(opt.value)}
-                    >
-                      <Text
-                        style={[
-                          styles.storePillText,
-                          active && styles.storePillTextActive,
-                        ]}
-                      >
-                        {opt.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
+            ) : null}
+          </View>
+        ) : null}
+      </ScrollView>
 
-              {question ? (
-                <View style={styles.questionBox}>
-                  <Text style={styles.questionText}>{question}</Text>
-                </View>
-              ) : null}
-
-              {validationErr || saveError ? (
-                <View style={styles.errorBox}>
-                  <Text style={styles.errorText}>{validationErr ?? saveError}</Text>
-                  {unmatchedCount > 0 && matchedRows.length > 0 ? (
-                    <Pressable
-                      style={({ pressed }) => [
-                        styles.skipUnmatchedBtn,
-                        pressed && styles.pressed,
-                      ]}
-                      disabled={saving}
-                      onPress={() => handleSaveToPantryPress(true)}
-                    >
-                      <Text style={styles.skipUnmatchedBtnText}>
-                        Lưu {matchedRows.length} món đã khớp (bỏ qua {unmatchedCount} dòng)
-                      </Text>
-                    </Pressable>
-                  ) : null}
-                </View>
-              ) : null}
-
-              <ScrollView
-                style={styles.listScroll}
-                contentContainerStyle={styles.listContent}
-                keyboardShouldPersistTaps="handled"
-              >
-                {rows.length === 0 ? (
-                  <View style={styles.emptyBox}>
-                    <Text style={styles.emptyTitle}>
-                      Chưa đọc được nguyên liệu nào
-                    </Text>
-                    <Text style={styles.emptySub}>
-                      Hãy chụp gần phần danh sách thực phẩm trên hóa đơn hơn.
-                    </Text>
-                  </View>
-                ) : (
-                  rows.map((row) => {
-                    const expanded = Boolean(expandedRows[row.localId]);
-                    const isUnmatched = !row.selectedFoodId;
-                    const searchQuery = searchByRow[row.localId] ?? '';
-                    const searchResults = searchResultsByRow[row.localId] ?? [];
-                    const isSearching = searchingRowId === row.localId;
-
-                    return (
-                      <View
-                        key={row.localId}
-                        style={[
-                          styles.itemCard,
-                          isUnmatched && styles.itemCardAmber,
-                        ]}
-                      >
-                        {/* Mặt gọn mặc định */}
-                        <Pressable
-                          style={styles.itemSummary}
-                          onPress={() => toggleExpand(row.localId)}
-                        >
-                          <View style={styles.itemTopRow}>
-                            <View style={styles.itemTitleCol}>
-                              <Text
-                                style={[
-                                  styles.itemName,
-                                  isUnmatched && styles.itemNameMissing,
-                                ]}
-                                numberOfLines={1}
-                              >
-                                {row.selectedCandidate
-                                  ? row.selectedCandidate.name_vi
-                                  : 'Chưa khớp món'}
-                              </Text>
-                            </View>
-
-                            <View style={styles.itemRightControls}>
-                              <Text style={[styles.gramBadge, TABULAR_NUMS]}>
-                                {Math.round(row.grams)}g
-                              </Text>
-                              {!expanded ? (
-                                <Pressable
-                                  style={styles.quickDeleteBtn}
-                                  hitSlop={8}
-                                  onPress={(e) => {
-                                    e.stopPropagation();
-                                    handleDeleteRow(row.localId);
-                                  }}
-                                  accessibilityLabel={`Xóa ${row.rawLabel}`}
-                                >
-                                  <Text style={styles.quickDeleteText}>✕</Text>
-                                </Pressable>
-                              ) : null}
-                            </View>
-                          </View>
-
-                          <View style={styles.itemBottomRow}>
-                            <Text style={styles.rawLabelText} numberOfLines={1}>
-                              {row.rawLabel}
-                            </Text>
-                            <Text style={styles.editLink}>
-                              {expanded ? 'Xong' : 'Sửa'}
-                            </Text>
-                          </View>
-
-                          {(row.learnReceiptAlias || isUnmatched) ? (
-                            <View style={styles.statusTagRow}>
-                              {isUnmatched ? (
-                                <View style={styles.warnPill}>
-                                  <Text style={styles.warnPillText}>
-                                    Chọn món khớp
-                                  </Text>
-                                </View>
-                              ) : null}
-                              {row.learnReceiptAlias ? (
-                                <View style={styles.rememberPill}>
-                                  <Text style={styles.rememberPillText}>
-                                    ✓ Sẽ ghi nhớ cho lần sau
-                                  </Text>
-                                </View>
-                              ) : null}
-                            </View>
-                          ) : null}
-                        </Pressable>
-
-                        {/* Ngăn sửa mở rộng: chỉnh gram + chọn top 3 + tìm nhanh trong DB */}
-                        {expanded ? (
-                          <View style={styles.drawer}>
-                            <View style={styles.drawerRow}>
-                              <View style={styles.stepper}>
-                                <Pressable
-                                  style={styles.stepBtn}
-                                  onPress={() => handleStepGrams(row.localId, -50)}
-                                >
-                                  <Text style={styles.stepBtnText}>−50</Text>
-                                </Pressable>
-                                <View style={styles.gramInputWrap}>
-                                  <TextInput
-                                    style={[styles.gramInput, TABULAR_NUMS]}
-                                    value={row.gramsText}
-                                    onChangeText={(t) =>
-                                      handleGramsChange(row.localId, t)
-                                    }
-                                    keyboardType="decimal-pad"
-                                    selectTextOnFocus
-                                  />
-                                  <Text style={styles.gramUnit}>g</Text>
-                                </View>
-                                <Pressable
-                                  style={styles.stepBtn}
-                                  onPress={() => handleStepGrams(row.localId, 50)}
-                                >
-                                  <Text style={styles.stepBtnText}>+50</Text>
-                                </Pressable>
-                              </View>
-
-                              <Pressable
-                                style={styles.deleteBtn}
-                                onPress={() => handleDeleteRow(row.localId)}
-                              >
-                                <Text style={styles.deleteBtnText}>Xóa</Text>
-                              </Pressable>
-                            </View>
-
-                            {/* Top 3 ứng viên */}
-                            {row.candidates.length > 0 ? (
-                              <View style={styles.candSection}>
-                                <Text style={styles.candLabel}>Gợi ý khớp</Text>
-                                <View style={styles.candWrap}>
-                                  {row.candidates.slice(0, 3).map((cand) => {
-                                    const selected =
-                                      cand.food_id === row.selectedFoodId;
-                                    return (
-                                      <Pressable
-                                        key={cand.food_id}
-                                        style={[
-                                          styles.candChip,
-                                          selected && styles.candChipSelected,
-                                        ]}
-                                        onPress={() =>
-                                          handlePickCandidate(row.localId, cand)
-                                        }
-                                      >
-                                        <Text
-                                          style={[
-                                            styles.candChipText,
-                                            selected && styles.candChipTextSelected,
-                                          ]}
-                                          numberOfLines={1}
-                                        >
-                                          {cand.name_vi}
-                                        </Text>
-                                      </Pressable>
-                                    );
-                                  })}
-                                </View>
-                              </View>
-                            ) : null}
-
-                            {/* Tìm nhanh trong bảng foods khi top 3 chưa đúng */}
-                            <View style={styles.searchSection}>
-                              <View style={styles.searchInputWrap}>
-                                <TextInput
-                                  style={styles.searchInput}
-                                  value={searchQuery}
-                                  onChangeText={(t) =>
-                                    handleSearchChange(row.localId, t)
-                                  }
-                                  placeholder="Tìm món khác trong danh mục..."
-                                  placeholderTextColor={COLORS.inkSubtle}
-                                  autoCorrect={false}
-                                />
-                                {isSearching ? (
-                                  <ActivityIndicator
-                                    size="small"
-                                    color={COLORS.brand}
-                                  />
-                                ) : searchQuery.length > 0 ? (
-                                  <Pressable
-                                    hitSlop={8}
-                                    onPress={() =>
-                                      handleSearchChange(row.localId, '')
-                                    }
-                                  >
-                                    <Text style={styles.clearSearchText}>✕</Text>
-                                  </Pressable>
-                                ) : null}
-                              </View>
-
-                              {searchQuery.trim().length > 0 ? (
-                                searchResults.length > 0 ? (
-                                  <View style={styles.candWrap}>
-                                    {searchResults.map((cand) => {
-                                      const selected =
-                                        cand.food_id === row.selectedFoodId;
-                                      return (
-                                        <Pressable
-                                          key={`srch-${cand.food_id}`}
-                                          style={[
-                                            styles.candChip,
-                                            selected && styles.candChipSelected,
-                                          ]}
-                                          onPress={() =>
-                                            handlePickCandidate(row.localId, cand)
-                                          }
-                                        >
-                                          <Text
-                                            style={[
-                                              styles.candChipText,
-                                              selected &&
-                                                styles.candChipTextSelected,
-                                            ]}
-                                            numberOfLines={1}
-                                          >
-                                            {cand.name_vi} · {Math.round(cand.per_100g.kcal)}
-                                          </Text>
-                                        </Pressable>
-                                      );
-                                    })}
-                                  </View>
-                                ) : !isSearching ? (
-                                  <Text style={styles.noSearchResult}>
-                                    Không tìm thấy món phù hợp
-                                  </Text>
-                                ) : null
-                              ) : null}
-                            </View>
-                          </View>
-                        ) : null}
-                      </View>
-                    );
-                  })
-                )}
-              </ScrollView>
-
-              {/* Nút opt-in "Đưa vào bộ eval" */}
-              {onSubmitEval && parseResult ? (
-                <View style={styles.evalWrap}>
-                  <Pressable
-                    style={({ pressed }) => [
-                      styles.evalBtn,
-                      evalStatus === 'sent' && styles.evalBtnSent,
-                      pressed && evalStatus === 'idle' && styles.pressed,
-                    ]}
-                    disabled={evalStatus !== 'idle' || saving}
-                    onPress={() => void handleSubmitEvalPress()}
-                  >
-                    {evalStatus === 'submitting' ? (
-                      <ActivityIndicator size="small" color={COLORS.inkSecondary} />
-                    ) : (
-                      <Text
-                        style={[
-                          styles.evalBtnText,
-                          evalStatus === 'sent' && styles.evalBtnTextSent,
-                        ]}
-                      >
-                        {evalStatus === 'sent'
-                          ? '✓ Đã gửi vào bộ eval'
-                          : 'Đưa vào bộ eval'}
-                      </Text>
-                    )}
-                  </Pressable>
-                  {evalError ? (
-                    <Text style={styles.evalErrText} numberOfLines={2}>
-                      {evalError}
-                    </Text>
-                  ) : null}
-                </View>
-              ) : null}
-
-              {/* 2 nút hành động đáy thẻ ở vùng ngón cái */}
-              <View style={styles.footer}>
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.cookBtn,
-                    (saving || rows.length === 0) && styles.btnDisabled,
-                    pressed && !saving && rows.length > 0 && styles.pressed,
-                  ]}
-                  disabled={saving || rows.length === 0}
-                  onPress={handleCookNowPress}
-                >
-                  <Text style={styles.cookBtnText}>Nấu Nồi luôn</Text>
-                </Pressable>
-
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.saveBtn,
-                    (saving || rows.length === 0 || unmatchedCount > 0) &&
-                      styles.saveBtnMuted,
-                    pressed && !saving && rows.length > 0 && styles.pressed,
-                  ]}
-                  disabled={saving || rows.length === 0}
-                  onPress={() => handleSaveToPantryPress(false)}
-                >
-                  {saving ? (
-                    <ActivityIndicator size="small" color="#FFFFFF" />
-                  ) : (
-                    <Text style={styles.saveBtnText}>Lưu vào Tủ đồ</Text>
-                  )}
-                </Pressable>
-              </View>
-            </>
-          )}
+      {validationErr || saveError ? (
+        <View style={styles.errorBox} accessibilityLiveRegion="polite">
+          <Text style={styles.errorText}>{validationErr ?? saveError}</Text>
+          {unmatchedCount > 0 && matchedRows.length > 0 ? (
+            <Pressable
+              style={styles.skipUnmatchedBtn}
+              accessibilityRole="button"
+              disabled={saving}
+              onPress={() => handleSaveToPantryPress(true)}
+            >
+              <Text style={styles.skipUnmatchedBtnText}>
+                Lưu {matchedRows.length} món đã khớp (bỏ qua {unmatchedCount} dòng)
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
-      </KeyboardAvoidingView>
-    </Modal>
+      ) : null}
+      <View style={[styles.footer, stackActions && styles.stacked]}>
+        <PrimaryButton
+          label="Nấu Nồi luôn"
+          variant="secondary"
+          fullWidth={false}
+          style={styles.secondary}
+          loading={submissionAction === 'cook'}
+          disabled={saving || rows.length === 0}
+          onPress={handleCookNowPress}
+        />
+        <PrimaryButton
+          label="Lưu vào Tủ đồ"
+          fullWidth={false}
+          style={styles.primary}
+          loading={submissionAction === 'pantry'}
+          disabled={saving || rows.length === 0}
+          onPress={() => handleSaveToPantryPress(false)}
+        />
+      </View>
+    </PhotoReviewModal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(17, 24, 39, 0.48)',
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    backgroundColor: COLORS.canvas,
-    borderTopLeftRadius: RADII.hero,
-    borderTopRightRadius: RADII.hero,
-    maxHeight: '90%',
-    paddingTop: 10,
-    paddingHorizontal: 16,
-    paddingBottom: Platform.OS === 'android' ? 18 : 26,
-    gap: 10,
-  },
-  grabber: {
-    width: 40,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: COLORS.borderStrong,
-    alignSelf: 'center',
-  },
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-  },
-  headerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    flex: 1,
-  },
-  thumb: {
-    width: 42,
-    height: 42,
-    borderRadius: 10,
-    backgroundColor: COLORS.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  headerTitles: {
-    flex: 1,
-    gap: 4,
-  },
-  sheetTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: COLORS.ink,
-  },
   badgeRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     flexWrap: 'wrap',
-  },
-  storeTag: {
-    backgroundColor: COLORS.brandSoft,
-    borderWidth: 1,
-    borderColor: COLORS.brandBorder,
-    borderRadius: RADII.pill,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
   },
   storeTagText: {
     fontSize: 11,
@@ -870,68 +693,19 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: COLORS.inkMuted,
   },
-  learnBadge: {
-    backgroundColor: COLORS.proteinSoft,
-    borderRadius: RADII.pill,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-  },
   learnBadgeText: {
     fontSize: 11,
     fontWeight: '700',
     color: COLORS.protein,
   },
-  closeBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: RADII.pill,
-    backgroundColor: COLORS.surfaceSubtle,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  closeBtnText: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: COLORS.inkSecondary,
-  },
-  skeletonWrap: {
-    paddingVertical: 8,
-    gap: 12,
-    paddingBottom: 20,
-  },
-  skelPillRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  skelPill: {
-    flex: 1,
-    height: 36,
-    borderRadius: RADII.pill,
-    backgroundColor: COLORS.border,
-  },
-  skelRow: {
-    height: 68,
-    borderRadius: RADII.card,
-    backgroundColor: COLORS.border,
-  },
-  skelRowShort: {
-    height: 54,
-    borderRadius: RADII.card,
-    backgroundColor: COLORS.border,
-  },
-  skelCaption: {
-    textAlign: 'center',
-    fontSize: 13,
-    fontWeight: '700',
-    color: COLORS.inkMuted,
-  },
   storePickerRow: {
+    flexWrap: 'wrap',
     flexDirection: 'row',
     gap: 6,
   },
   storePill: {
-    flex: 1,
-    minHeight: 38,
+    flexGrow: 1,
+    minHeight: 44,
     borderRadius: RADII.pill,
     backgroundColor: COLORS.surface,
     borderWidth: 1,
@@ -953,19 +727,6 @@ const styles = StyleSheet.create({
     color: COLORS.brandDark,
     fontWeight: '800',
   },
-  questionBox: {
-    backgroundColor: COLORS.amberSoft,
-    borderWidth: 1,
-    borderColor: COLORS.amberBorder,
-    borderRadius: RADII.control,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  questionText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: COLORS.amberDark,
-  },
   errorBox: {
     backgroundColor: COLORS.dangerSoft,
     borderRadius: RADII.control,
@@ -986,7 +747,7 @@ const styles = StyleSheet.create({
     borderRadius: RADII.pill,
     paddingHorizontal: 12,
     paddingVertical: 7,
-    minHeight: 36,
+    minHeight: 44,
     justifyContent: 'center',
   },
   skipUnmatchedBtnText: {
@@ -995,7 +756,7 @@ const styles = StyleSheet.create({
     color: COLORS.brandDark,
   },
   listScroll: {
-    flexGrow: 0,
+    flexShrink: 1,
   },
   listContent: {
     gap: 8,
@@ -1031,95 +792,15 @@ const styles = StyleSheet.create({
     borderColor: COLORS.amberBorder,
     backgroundColor: COLORS.amberSoft,
   },
-  itemSummary: {
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    gap: 4,
-  },
-  itemTopRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  itemTitleCol: {
-    flex: 1,
-  },
-  itemName: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: COLORS.ink,
-  },
-  itemNameMissing: {
-    color: COLORS.amberDark,
-  },
-  itemRightControls: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  gramBadge: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: COLORS.ink,
-    backgroundColor: COLORS.surfaceSubtle,
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: RADII.pill,
-    overflow: 'hidden',
-  },
-  quickDeleteBtn: {
-    width: 28,
-    height: 28,
-    borderRadius: RADII.pill,
-    backgroundColor: COLORS.surfaceSubtle,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  quickDeleteText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.inkMuted,
-  },
-  itemBottomRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  rawLabelText: {
-    flex: 1,
-    fontSize: 12,
-    fontWeight: '600',
-    color: COLORS.inkMuted,
-  },
-  editLink: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: COLORS.brandDark,
-  },
-  statusTagRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-    marginTop: 2,
-  },
-  warnPill: {
-    backgroundColor: '#FEF3C7',
-    borderRadius: RADII.pill,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-  },
+  summaryRow: { flexDirection: 'row', alignItems: 'center', paddingRight: 8 },
+  itemSummary: { flex: 1, minHeight: 44, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  summaryCopy: { flex: 1, gap: 3 },
+  quickDeleteBtn: { width: 44, height: 44, borderRadius: RADII.pill, backgroundColor: COLORS.surfaceSubtle, alignItems: 'center', justifyContent: 'center' },
+  editLink: { ...TYPOGRAPHY.captionStrong, color: COLORS.forest, flexShrink: 1 },
   warnPillText: {
     fontSize: 11,
     fontWeight: '700',
     color: COLORS.amberDark,
-  },
-  rememberPill: {
-    backgroundColor: COLORS.brandSoft,
-    borderRadius: RADII.pill,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
   },
   rememberPillText: {
     fontSize: 11,
@@ -1136,6 +817,7 @@ const styles = StyleSheet.create({
   },
   drawerRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
     gap: 8,
@@ -1150,7 +832,7 @@ const styles = StyleSheet.create({
     borderRadius: RADII.control,
     paddingHorizontal: 11,
     paddingVertical: 8,
-    minHeight: 38,
+    minHeight: 44,
     justifyContent: 'center',
   },
   stepBtnText: {
@@ -1169,6 +851,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.surface,
   },
   gramInput: {
+    minHeight: 44,
     fontSize: 14,
     fontWeight: '700',
     color: COLORS.ink,
@@ -1187,7 +870,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: RADII.control,
     backgroundColor: COLORS.dangerSoft,
-    minHeight: 38,
+    minHeight: 44,
     justifyContent: 'center',
   },
   deleteBtnText: {
@@ -1209,6 +892,9 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   candChip: {
+    minHeight: 44,
+    maxWidth: '100%',
+    justifyContent: 'center',
     paddingHorizontal: 10,
     paddingVertical: 7,
     borderRadius: RADII.pill,
@@ -1240,7 +926,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.borderStrong,
     paddingHorizontal: 12,
-    minHeight: 42,
+    minHeight: 44,
     gap: 8,
   },
   searchInput: {
@@ -1250,6 +936,7 @@ const styles = StyleSheet.create({
     color: COLORS.ink,
     paddingVertical: 8,
   },
+  clearSearch: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   clearSearchText: {
     fontSize: 13,
     fontWeight: '700',
@@ -1260,46 +947,13 @@ const styles = StyleSheet.create({
     color: COLORS.inkSubtle,
     fontStyle: 'italic',
   },
+  primary: { flexGrow: 1.35 },
+  secondary: { flexGrow: 1 },
+  stacked: { flexDirection: 'column' },
   footer: {
     flexDirection: 'row',
     gap: 8,
     paddingTop: 2,
-  },
-  cookBtn: {
-    flex: 1,
-    minHeight: 52,
-    borderRadius: RADII.card,
-    backgroundColor: COLORS.brandSoft,
-    borderWidth: 1,
-    borderColor: COLORS.brandBorder,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 10,
-  },
-  cookBtnText: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: COLORS.brandDark,
-  },
-  saveBtn: {
-    flex: 1.35,
-    minHeight: 52,
-    borderRadius: RADII.card,
-    backgroundColor: COLORS.brand,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 12,
-  },
-  saveBtnMuted: {
-    opacity: 0.72,
-  },
-  saveBtnText: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#FFFFFF',
-  },
-  btnDisabled: {
-    opacity: 0.45,
   },
   pressed: {
     opacity: 0.85,
@@ -1309,7 +963,7 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   evalBtn: {
-    minHeight: 36,
+    minHeight: 44,
     paddingHorizontal: 14,
     paddingVertical: 6,
     borderRadius: RADII.pill,

@@ -1,23 +1,22 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Animated,
-  Image,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
+  useWindowDimensions,
 } from 'react-native';
 import { normalizeLabelToPer100g, round1 } from '../shared/nutrition';
 import type { LabelReading, ParseResponse } from '../shared/schemas/parse';
 import type { CommitCustomFoodInput } from '../shared/schemas/rpc';
-import { useKeyboardHeight } from '../lib/useKeyboardHeight';
 import { COLORS, formatViNumber, RADII, TABULAR_NUMS } from '../theme/tokens';
+import { TYPOGRAPHY } from '../theme/typography';
+import { PrimaryButton, StatusBanner } from './ui';
+import { PhotoReviewModal } from './PhotoReviewModal';
+
 
 interface LabelConfirmCardProps {
   visible: boolean;
@@ -77,32 +76,12 @@ export function LabelConfirmCard({
   const close = () => { if (!saving && !evalBusyRef.current) onCancel(); };
   const [evalError, setEvalError] = useState<string | null>(null);
 
-  const keyboardHeight = useKeyboardHeight();
-  const pulseAnim = useRef(new Animated.Value(0.45)).current;
+  const { width, fontScale } = useWindowDimensions();
+  const stackActions = width / fontScale < 290;
 
   const label = parseResult?.label ?? null;
   const isSkeleton = loading && !label;
   const question = parseResult?.questions?.[0];
-
-  useEffect(() => {
-    if (!isSkeleton) return;
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulseAnim, {
-          toValue: 1,
-          duration: 650,
-          useNativeDriver: true,
-        }),
-        Animated.timing(pulseAnim, {
-          toValue: 0.45,
-          duration: 650,
-          useNativeDriver: true,
-        }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [isSkeleton, pulseAnim]);
 
   useEffect(() => {
     if (label) {
@@ -289,463 +268,346 @@ export function LabelConfirmCard({
   const isLowConfidence = label !== null && label.confidence < 0.65;
 
   return (
-    <Modal
-      visible={visible}
-      animationType="slide"
-      transparent
-      statusBarTranslucent
-      onRequestClose={close}
+    <PhotoReviewModal
+      title={isSkeleton ? 'Đang đọc nhãn…' : 'Xác nhận nhãn dinh dưỡng'}
+      description={!isSkeleton ? (
+        <View style={styles.badgeRow}>
+          <Text style={styles.labelReadText}>Đọc từ nhãn</Text>
+          {isLowConfidence ? <Text style={styles.warnPillText}>Kiểm tra lại số</Text> : null}
+        </View>
+      ) : undefined}
+      imageUri={imageUri}
+      loadingLabel={isSkeleton ? 'Đang đọc năng lượng và các chất dinh dưỡng' : undefined}
+      busy={saving}
+      onClose={close}
     >
-      <KeyboardAvoidingView
-        style={[
-          styles.backdrop,
-          Platform.OS === 'android' &&
-            keyboardHeight > 0 && { paddingBottom: keyboardHeight },
-        ]}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.scrollContent}
+        keyboardShouldPersistTaps="handled"
       >
-        <View style={styles.sheet}>
-          <View style={styles.grabber} />
-
-          {/* Header gọn 1 hàng */}
-          <View style={styles.headerRow}>
-            <View style={styles.headerLeft}>
-              {imageUri ? (
-                <Image
-                  source={{ uri: imageUri }}
-                  style={styles.thumb}
-                  resizeMode="cover"
-                />
-              ) : null}
-              <View style={styles.headerTitles}>
-                <Text style={styles.sheetTitle}>
-                  {isSkeleton ? 'Đang đọc nhãn...' : 'Xác nhận nhãn'}
-                </Text>
-                <View style={styles.badgeRow}>
-                  <View style={styles.labelReadPill}>
-                    <Text style={styles.labelReadText}>Đọc từ nhãn</Text>
-                  </View>
-                  {isLowConfidence ? (
-                    <View style={styles.warnPill}>
-                      <Text style={styles.warnPillText}>Kiểm tra lại số</Text>
-                    </View>
-                  ) : null}
-                </View>
-              </View>
-            </View>
+        {question ? <StatusBanner variant="warning" message={question} /> : null}
+        {/* Nổi bật 2 nút chọn lớn: Trên 100g | Trên 1 khẩu phần */}
+        <View style={styles.basisSection}>
+          <Text style={styles.sectionLabel}>Số trên nhãn tính theo</Text>
+          <View style={styles.basisRow} accessibilityRole="radiogroup">
+            <Pressable
+              style={[
+                styles.basisBtn,
+                basis === 'per_100g' && styles.basisBtnActive,
+              ]}
+              accessibilityState={{ checked: basis === 'per_100g', disabled: saving }}
+              accessibilityRole="radio"
+              disabled={saving}
+              onPress={() => {
+                setBasis('per_100g');
+                setValidationErr(null);
+              }}
+            >
+              <Text
+                style={[
+                  styles.basisBtnText,
+                  basis === 'per_100g' && styles.basisBtnTextActive,
+                ]}
+              >
+                Trên 100g
+              </Text>
+            </Pressable>
 
             <Pressable
-              style={styles.closeBtn}
+              style={[
+                styles.basisBtn,
+                basis === 'per_serving' && styles.basisBtnActive,
+              ]}
+              accessibilityState={{ checked: basis === 'per_serving', disabled: saving }}
+              accessibilityRole="radio"
               disabled={saving}
-              onPress={close}
-              accessibilityLabel="Đóng thẻ xác nhận nhãn"
+              onPress={() => {
+                setBasis('per_serving');
+                setValidationErr(null);
+              }}
             >
-              <Text style={styles.closeBtnText}>✕</Text>
+              <Text
+                style={[
+                  styles.basisBtnText,
+                  basis === 'per_serving' && styles.basisBtnTextActive,
+                ]}
+              >
+                Trên 1 khẩu phần
+              </Text>
             </Pressable>
           </View>
 
-          {isSkeleton ? (
-            <View style={styles.skeletonWrap}>
-              <Animated.View style={[styles.skelPillRow, { opacity: pulseAnim }]}>
-                <View style={styles.skelToggle} />
-                <View style={styles.skelToggle} />
-              </Animated.View>
-              <Animated.View style={[styles.skelBox, { opacity: pulseAnim }]} />
-              <Animated.View style={[styles.skelMacroGrid, { opacity: pulseAnim }]}>
-                <View style={styles.skelMacroCard} />
-                <View style={styles.skelMacroCard} />
-              </Animated.View>
-              <Animated.View style={[styles.skelPreview, { opacity: pulseAnim }]} />
-              <Text style={styles.skelCaption}>Đang tách kcal, đạm, tinh bột, béo...</Text>
+          <View style={[styles.servingRow, stackActions && styles.stacked]}>
+            <View style={styles.servingSizeCol}>
+              <Text style={styles.fieldLabel}>
+                Khẩu phần (g){basis === 'per_serving' ? ' *' : ''}
+              </Text>
+              <TextInput
+                editable={!saving}
+                style={[
+                  styles.input,
+                  TABULAR_NUMS,
+                  basis === 'per_serving' &&
+                    (!parsedValues.serving_size_g ||
+                      parsedValues.serving_size_g <= 0) &&
+                    styles.inputHighlight,
+                ]}
+                accessibilityLabel="Khối lượng khẩu phần (g)"
+                value={servingSizeText}
+                onChangeText={(t) => {
+                  setServingSizeText(t);
+                  setValidationErr(null);
+                }}
+                keyboardType="decimal-pad"
+                placeholder="vd 30"
+                placeholderTextColor={COLORS.inkSubtle}
+              />
             </View>
-          ) : (
-            <>
-              <ScrollView
-                style={styles.scroll}
-                contentContainerStyle={styles.scrollContent}
-                keyboardShouldPersistTaps="handled"
-              >
-                {question ? (
-                  <View style={styles.questionBox}>
-                    <Text style={styles.questionText}>{question}</Text>
-                  </View>
-                ) : null}
 
-                {/* Nổi bật 2 nút chọn lớn: Trên 100g | Trên 1 khẩu phần */}
-                <View style={styles.basisSection}>
-                  <Text style={styles.sectionLabel}>Số trên nhãn tính theo</Text>
-                  <View style={styles.basisRow}>
-                    <Pressable
-                      style={[
-                        styles.basisBtn,
-                        basis === 'per_100g' && styles.basisBtnActive,
-                      ]}
-                      onPress={() => {
-                        setBasis('per_100g');
-                        setValidationErr(null);
-                      }}
-                    >
-                      <Text
-                        style={[
-                          styles.basisBtnText,
-                          basis === 'per_100g' && styles.basisBtnTextActive,
-                        ]}
-                      >
-                        Trên 100g
-                      </Text>
-                    </Pressable>
-
-                    <Pressable
-                      style={[
-                        styles.basisBtn,
-                        basis === 'per_serving' && styles.basisBtnActive,
-                      ]}
-                      onPress={() => {
-                        setBasis('per_serving');
-                        setValidationErr(null);
-                      }}
-                    >
-                      <Text
-                        style={[
-                          styles.basisBtnText,
-                          basis === 'per_serving' && styles.basisBtnTextActive,
-                        ]}
-                      >
-                        Trên 1 khẩu phần
-                      </Text>
-                    </Pressable>
-                  </View>
-
-                  <View style={styles.servingRow}>
-                    <View style={styles.servingSizeCol}>
-                      <Text style={styles.fieldLabel}>
-                        Khẩu phần (g){basis === 'per_serving' ? ' *' : ''}
-                      </Text>
-                      <TextInput
-                        style={[
-                          styles.input,
-                          TABULAR_NUMS,
-                          basis === 'per_serving' &&
-                            (!parsedValues.serving_size_g ||
-                              parsedValues.serving_size_g <= 0) &&
-                            styles.inputHighlight,
-                        ]}
-                        value={servingSizeText}
-                        onChangeText={(t) => {
-                          setServingSizeText(t);
-                          setValidationErr(null);
-                        }}
-                        keyboardType="decimal-pad"
-                        placeholder="vd 30"
-                        placeholderTextColor={COLORS.inkSubtle}
-                      />
-                    </View>
-
-                    <View style={styles.servingLabelCol}>
-                      <Text style={styles.fieldLabel}>Tên khẩu phần</Text>
-                      <TextInput
-                        style={styles.input}
-                        value={servingLabel}
-                        onChangeText={setServingLabel}
-                        placeholder="vd 1 muỗng (30g)"
-                        placeholderTextColor={COLORS.inkSubtle}
-                      />
-                    </View>
-                  </View>
-                </View>
-
-                {/* Tên sản phẩm & Hãng */}
-                <View style={styles.cardGroup}>
-                  <View style={styles.nameRow}>
-                    <View style={styles.nameCol}>
-                      <Text style={styles.fieldLabel}>Tên sản phẩm *</Text>
-                      <TextInput
-                        style={[styles.input, styles.nameInput]}
-                        value={productName}
-                        onChangeText={(t) => {
-                          setProductName(t);
-                          setValidationErr(null);
-                        }}
-                        multiline
-                        textAlignVertical="top"
-                        placeholder="vd Whey Gold Standard"
-                        placeholderTextColor={COLORS.inkSubtle}
-                      />
-                    </View>
-                    <View style={styles.brandCol}>
-                      <Text style={styles.fieldLabel}>Hãng</Text>
-                      <TextInput
-                        style={styles.input}
-                        value={brand}
-                        onChangeText={setBrand}
-                        placeholder="Tùy chọn"
-                        placeholderTextColor={COLORS.inkSubtle}
-                      />
-                    </View>
-                  </View>
-                </View>
-
-                {/* Kcal & 3 Macro đọc từ nhãn */}
-                <View style={styles.cardGroup}>
-                  <Text style={styles.sectionLabel}>
-                    {basis === 'per_100g'
-                      ? 'Dinh dưỡng trên 100g'
-                      : `Dinh dưỡng trên 1 khẩu phần${
-                          parsedValues.serving_size_g
-                            ? ` (${round1(parsedValues.serving_size_g)}g)`
-                            : ''
-                        }`}
-                  </Text>
-
-                  <View style={styles.macroGrid}>
-                    <View style={[styles.macroBox, styles.kcalBox]}>
-                      <Text style={styles.kcalTag}>Năng lượng (kcal)</Text>
-                      <TextInput
-                        style={[styles.macroInput, TABULAR_NUMS]}
-                        value={kcalText}
-                        onChangeText={(t) => {
-                          setKcalText(t);
-                          setValidationErr(null);
-                        }}
-                        keyboardType="decimal-pad"
-                        placeholder="0"
-                        placeholderTextColor={COLORS.inkSubtle}
-                      />
-                    </View>
-
-                    <View style={[styles.macroBox, styles.proteinBox]}>
-                      <Text style={styles.proteinTag}>Đạm (g)</Text>
-                      <TextInput
-                        style={[styles.macroInput, styles.proteinVal, TABULAR_NUMS]}
-                        value={proteinText}
-                        onChangeText={(t) => {
-                          setProteinText(t);
-                          setValidationErr(null);
-                        }}
-                        keyboardType="decimal-pad"
-                        placeholder="0"
-                        placeholderTextColor={COLORS.inkSubtle}
-                      />
-                    </View>
-
-                    <View style={[styles.macroBox, styles.carbBox]}>
-                      <Text style={styles.carbTag}>Tinh bột (g)</Text>
-                      <TextInput
-                        style={[styles.macroInput, styles.carbVal, TABULAR_NUMS]}
-                        value={carbText}
-                        onChangeText={(t) => {
-                          setCarbText(t);
-                          setValidationErr(null);
-                        }}
-                        keyboardType="decimal-pad"
-                        placeholder="0"
-                        placeholderTextColor={COLORS.inkSubtle}
-                      />
-                    </View>
-
-                    <View style={[styles.macroBox, styles.fatBox]}>
-                      <Text style={styles.fatTag}>Béo (g)</Text>
-                      <TextInput
-                        style={[styles.macroInput, styles.fatVal, TABULAR_NUMS]}
-                        value={fatText}
-                        onChangeText={(t) => {
-                          setFatText(t);
-                          setValidationErr(null);
-                        }}
-                        keyboardType="decimal-pad"
-                        placeholder="0"
-                        placeholderTextColor={COLORS.inkSubtle}
-                      />
-                    </View>
-                  </View>
-                </View>
-
-                {/* Xem trước quy đổi chuẩn /100g tức thì */}
-                <View style={styles.previewCard}>
-                  <View style={styles.previewHeader}>
-                    <Text style={styles.previewTitle}>Quy đổi chuẩn / 100g</Text>
-                    {per100gPreview ? (
-                      <Text style={[styles.previewKcal, TABULAR_NUMS]}>
-                        {formatViNumber(per100gPreview.kcal)} kcal
-                      </Text>
-                    ) : (
-                      <Text style={styles.previewMissing}>Thiếu số khẩu phần</Text>
-                    )}
-                  </View>
-
-                  {per100gPreview ? (
-                    <View style={styles.previewMacros}>
-                      <View style={[styles.previewChip, { backgroundColor: COLORS.proteinSoft }]}>
-                        <Text style={[styles.previewChipText, { color: COLORS.protein }, TABULAR_NUMS]}>
-                          Đạm {round1(per100gPreview.protein_g)}g
-                        </Text>
-                      </View>
-                      <View style={[styles.previewChip, { backgroundColor: COLORS.carbSoft }]}>
-                        <Text style={[styles.previewChipText, { color: COLORS.carb }, TABULAR_NUMS]}>
-                          Bột {round1(per100gPreview.carb_g)}g
-                        </Text>
-                      </View>
-                      <View style={[styles.previewChip, { backgroundColor: COLORS.fatSoft }]}>
-                        <Text style={[styles.previewChipText, { color: COLORS.fat }, TABULAR_NUMS]}>
-                          Béo {round1(per100gPreview.fat_g)}g
-                        </Text>
-                      </View>
-                    </View>
-                  ) : null}
-
-                  {quickTapPreview ? (
-                    <Text style={[styles.quickHint, TABULAR_NUMS]} numberOfLines={1}>
-                      Ăn lại 1 chạm: {quickTapPreview.label} · {Math.round(quickTapPreview.kcal)} kcal ·{' '}
-                      {quickTapPreview.protein_g}g đạm
-                    </Text>
-                  ) : null}
-                </View>
-
-                {validationErr || saveError ? (
-                  <View style={styles.errorBox}>
-                    <Text style={styles.errorText}>{validationErr ?? saveError}</Text>
-                  </View>
-                ) : null}
-              </ScrollView>
-
-              {/* Nút opt-in "Đưa vào bộ eval" */}
-              {onSubmitEval && parseResult ? (
-                <View style={styles.evalWrap}>
-                  <Pressable
-                    style={({ pressed }) => [
-                      styles.evalBtn,
-                      evalStatus === 'sent' && styles.evalBtnSent,
-                      pressed && evalStatus === 'idle' && styles.pressed,
-                    ]}
-                    disabled={evalStatus !== 'idle' || saving}
-                    onPress={() => void handleSubmitEvalPress()}
-                  >
-                    {evalStatus === 'submitting' ? (
-                      <ActivityIndicator size="small" color={COLORS.inkSecondary} />
-                    ) : (
-                      <Text
-                        style={[
-                          styles.evalBtnText,
-                          evalStatus === 'sent' && styles.evalBtnTextSent,
-                        ]}
-                      >
-                        {evalStatus === 'sent'
-                          ? '✓ Đã gửi vào bộ eval'
-                          : 'Đưa vào bộ eval'}
-                      </Text>
-                    )}
-                  </Pressable>
-                  {evalError ? (
-                    <Text style={styles.evalErrText} numberOfLines={2}>
-                      {evalError}
-                    </Text>
-                  ) : null}
-                </View>
-              ) : null}
-
-              {/* Vùng nút hành động dưới cùng (ngón cái) */}
-              <View style={styles.footer}>
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.cancelBtn,
-                    pressed && styles.pressed,
-                  ]}
-                  disabled={saving}
-                  onPress={close}
-                >
-                  <Text style={styles.cancelBtnText}>Hủy</Text>
-                </Pressable>
-
-                <Pressable
-                  style={({ pressed }) => [
-                    styles.saveBtn,
-                    (saving || !per100gPreview) && styles.saveBtnDisabled,
-                    pressed && !saving && per100gPreview && styles.pressed,
-                  ]}
-                  disabled={saving || !per100gPreview}
-                  onPress={handleSubmit}
-                >
-                  {saving ? (
-                    <ActivityIndicator size="small" color="#FFFFFF" />
-                  ) : (
-                    <Text style={styles.saveBtnText}>Lưu món riêng</Text>
-                  )}
-                </Pressable>
-              </View>
-            </>
-          )}
+            <View style={styles.servingLabelCol}>
+              <Text style={styles.fieldLabel}>Tên khẩu phần</Text>
+              <TextInput
+                editable={!saving}
+                style={styles.input}
+                accessibilityLabel="Tên khẩu phần"
+                value={servingLabel}
+                onChangeText={setServingLabel}
+                placeholder="vd 1 muỗng (30g)"
+                placeholderTextColor={COLORS.inkSubtle}
+              />
+            </View>
+          </View>
         </View>
-      </KeyboardAvoidingView>
-    </Modal>
+
+        {/* Tên sản phẩm & Hãng */}
+        <View style={styles.cardGroup}>
+          <View style={[styles.nameRow, stackActions && styles.stacked]}>
+            <View style={styles.nameCol}>
+              <Text style={styles.fieldLabel}>Tên sản phẩm *</Text>
+              <TextInput
+                editable={!saving}
+                style={[styles.input, styles.nameInput]}
+                accessibilityLabel="Tên sản phẩm"
+                value={productName}
+                onChangeText={(t) => {
+                  setProductName(t);
+                  setValidationErr(null);
+                }}
+                multiline
+                textAlignVertical="top"
+                placeholder="vd Whey Gold Standard"
+                placeholderTextColor={COLORS.inkSubtle}
+              />
+            </View>
+            <View style={styles.brandCol}>
+              <Text style={styles.fieldLabel}>Hãng</Text>
+              <TextInput
+                editable={!saving}
+                style={styles.input}
+                accessibilityLabel="Thương hiệu"
+                value={brand}
+                onChangeText={setBrand}
+                placeholder="Tùy chọn"
+                placeholderTextColor={COLORS.inkSubtle}
+              />
+            </View>
+          </View>
+        </View>
+
+        {/* Kcal & 3 Macro đọc từ nhãn */}
+        <View style={styles.cardGroup}>
+          <Text style={styles.sectionLabel}>
+            {basis === 'per_100g'
+              ? 'Số trên nhãn · 100 g'
+              : `Số trên nhãn · 1 khẩu phần${
+                  parsedValues.serving_size_g
+                    ? ` (${round1(parsedValues.serving_size_g)}g)`
+                    : ''
+                }`}
+          </Text>
+
+          <View style={styles.macroGrid}>
+            <View style={[styles.macroBox, styles.kcalBox]}>
+              <Text style={styles.kcalTag}>Năng lượng (kcal)</Text>
+              <TextInput
+                editable={!saving}
+                style={[styles.macroInput, TABULAR_NUMS]}
+                accessibilityLabel="Năng lượng (kcal)"
+                value={kcalText}
+                onChangeText={(t) => {
+                  setKcalText(t);
+                  setValidationErr(null);
+                }}
+                keyboardType="decimal-pad"
+                placeholder="—"
+                placeholderTextColor={COLORS.inkSubtle}
+              />
+            </View>
+
+            <View style={[styles.macroBox, styles.proteinBox]}>
+              <Text style={styles.proteinTag}>Đạm (g)</Text>
+              <TextInput
+                editable={!saving}
+                style={[styles.macroInput, styles.proteinVal, TABULAR_NUMS]}
+                accessibilityLabel="Đạm (g)"
+                value={proteinText}
+                onChangeText={(t) => {
+                  setProteinText(t);
+                  setValidationErr(null);
+                }}
+                keyboardType="decimal-pad"
+                placeholder="—"
+                placeholderTextColor={COLORS.inkSubtle}
+              />
+            </View>
+
+            <View style={[styles.macroBox, styles.carbBox]}>
+              <Text style={styles.carbTag}>Tinh bột (g)</Text>
+              <TextInput
+                editable={!saving}
+                style={[styles.macroInput, styles.carbVal, TABULAR_NUMS]}
+                accessibilityLabel="Tinh bột (g)"
+                value={carbText}
+                onChangeText={(t) => {
+                  setCarbText(t);
+                  setValidationErr(null);
+                }}
+                keyboardType="decimal-pad"
+                placeholder="—"
+                placeholderTextColor={COLORS.inkSubtle}
+              />
+            </View>
+
+            <View style={[styles.macroBox, styles.fatBox]}>
+              <Text style={styles.fatTag}>Béo (g)</Text>
+              <TextInput
+                editable={!saving}
+                style={[styles.macroInput, styles.fatVal, TABULAR_NUMS]}
+                accessibilityLabel="Béo (g)"
+                value={fatText}
+                onChangeText={(t) => {
+                  setFatText(t);
+                  setValidationErr(null);
+                }}
+                keyboardType="decimal-pad"
+                placeholder="—"
+                placeholderTextColor={COLORS.inkSubtle}
+              />
+            </View>
+          </View>
+        </View>
+
+        {/* Xem trước quy đổi chuẩn /100g tức thì */}
+        <View style={styles.previewCard}>
+          <View style={styles.previewHeader}>
+            <Text style={styles.previewTitle}>Xem trước · trên 100 g</Text>
+            {per100gPreview ? (
+              <Text style={[styles.previewKcal, TABULAR_NUMS]}>
+                {formatViNumber(per100gPreview.kcal)} kcal
+              </Text>
+            ) : (
+              <Text style={styles.previewMissing}>Kiểm tra số dinh dưỡng và khối lượng khẩu phần</Text>
+            )}
+          </View>
+
+          {per100gPreview ? (
+            <View style={styles.previewMacros}>
+              <View style={[styles.previewChip, { backgroundColor: COLORS.proteinSoft }]}>
+                <Text style={[styles.previewChipText, { color: COLORS.protein }, TABULAR_NUMS]}>
+                  Đạm {round1(per100gPreview.protein_g)}g
+                </Text>
+              </View>
+              <View style={[styles.previewChip, { backgroundColor: COLORS.carbSoft }]}>
+                <Text style={[styles.previewChipText, { color: COLORS.carb }, TABULAR_NUMS]}>
+                  Bột {round1(per100gPreview.carb_g)}g
+                </Text>
+              </View>
+              <View style={[styles.previewChip, { backgroundColor: COLORS.fatSoft }]}>
+                <Text style={[styles.previewChipText, { color: COLORS.fat }, TABULAR_NUMS]}>
+                  Béo {round1(per100gPreview.fat_g)}g
+                </Text>
+              </View>
+            </View>
+          ) : null}
+
+          {quickTapPreview ? (
+            <Text style={[styles.quickHint, TABULAR_NUMS]}>
+              Ăn lại 1 chạm: {quickTapPreview.label} · {Math.round(quickTapPreview.kcal)} kcal ·{' '}
+              {quickTapPreview.protein_g}g đạm
+            </Text>
+          ) : null}
+        </View>
+
+        {/* Nút opt-in "Đưa vào bộ eval" */}
+        {onSubmitEval && parseResult ? (
+          <View style={styles.evalWrap}>
+            <Pressable
+              style={({ pressed }) => [
+                styles.evalBtn,
+                evalStatus === 'sent' && styles.evalBtnSent,
+                pressed && evalStatus === 'idle' && styles.pressed,
+              ]}
+              accessibilityRole="button"
+              accessibilityState={{ busy: evalStatus === 'submitting', disabled: evalStatus !== 'idle' || saving }}
+              disabled={evalStatus !== 'idle' || saving}
+              onPress={() => void handleSubmitEvalPress()}
+            >
+              {evalStatus === 'submitting' ? (
+                <ActivityIndicator size="small" color={COLORS.inkSecondary} />
+              ) : (
+                <Text
+                  style={[
+                    styles.evalBtnText,
+                    evalStatus === 'sent' && styles.evalBtnTextSent,
+                  ]}
+                >
+                  {evalStatus === 'sent'
+                    ? '✓ Đã gửi vào bộ eval'
+                    : 'Đưa vào bộ eval'}
+                </Text>
+              )}
+            </Pressable>
+            {evalError ? (
+              <Text style={styles.evalErrText} numberOfLines={2}>
+                {evalError}
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
+      </ScrollView>
+
+      {validationErr || saveError ? (
+        <StatusBanner variant="error" message={validationErr ?? saveError ?? ''} />
+      ) : null}
+      <View style={[styles.footer, stackActions && styles.stacked]}>
+        <PrimaryButton
+          label="Hủy"
+          variant="secondary"
+          fullWidth={false}
+          style={styles.secondary}
+          disabled={saving}
+          onPress={close}
+        />
+        <PrimaryButton
+          label="Lưu món riêng"
+          fullWidth={false}
+          style={styles.primary}
+          loading={savingToDatabase}
+          disabled={saving || !per100gPreview}
+          onPress={handleSubmit}
+        />
+      </View>
+    </PhotoReviewModal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(17, 24, 39, 0.48)',
-    justifyContent: 'flex-end',
-  },
-  sheet: {
-    backgroundColor: COLORS.canvas,
-    borderTopLeftRadius: RADII.hero,
-    borderTopRightRadius: RADII.hero,
-    maxHeight: '92%',
-    paddingTop: 10,
-  },
-  grabber: {
-    width: 40,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: COLORS.borderStrong,
-    alignSelf: 'center',
-    marginBottom: 10,
-  },
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingBottom: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
-  },
-  headerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    flex: 1,
-  },
-  thumb: {
-    width: 44,
-    height: 44,
-    borderRadius: 10,
-    backgroundColor: COLORS.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  headerTitles: {
-    gap: 4,
-    flex: 1,
-  },
-  sheetTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: COLORS.ink,
-  },
   badgeRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     flexWrap: 'wrap',
-  },
-  labelReadPill: {
-    backgroundColor: COLORS.brandSoft,
-    borderWidth: 1,
-    borderColor: COLORS.brandBorder,
-    borderRadius: RADII.pill,
-    paddingHorizontal: 9,
-    paddingVertical: 2,
   },
   labelReadText: {
     fontSize: 11,
@@ -765,79 +627,12 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: COLORS.amberDark,
   },
-  closeBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: RADII.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  closeBtnText: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: COLORS.inkMuted,
-  },
-  skeletonWrap: {
-    padding: 16,
-    gap: 14,
-    paddingBottom: 28,
-  },
-  skelPillRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  skelToggle: {
-    flex: 1,
-    height: 48,
-    borderRadius: RADII.control,
-    backgroundColor: COLORS.border,
-  },
-  skelBox: {
-    height: 68,
-    borderRadius: RADII.card,
-    backgroundColor: COLORS.border,
-  },
-  skelMacroGrid: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  skelMacroCard: {
-    flex: 1,
-    height: 76,
-    borderRadius: RADII.card,
-    backgroundColor: COLORS.border,
-  },
-  skelPreview: {
-    height: 82,
-    borderRadius: RADII.card,
-    backgroundColor: COLORS.border,
-  },
-  skelCaption: {
-    textAlign: 'center',
-    fontSize: 13,
-    fontWeight: '700',
-    color: COLORS.inkMuted,
-  },
   scroll: {
-    maxHeight: 520,
+    flexShrink: 1,
   },
   scrollContent: {
-    padding: 16,
     gap: 12,
-    paddingBottom: 20,
-  },
-  questionBox: {
-    backgroundColor: COLORS.amberSoft,
-    borderWidth: 1,
-    borderColor: COLORS.amberBorder,
-    borderRadius: RADII.control,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-  },
-  questionText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: COLORS.amberDark,
+    paddingBottom: 12,
   },
   basisSection: {
     backgroundColor: COLORS.surface,
@@ -847,11 +642,7 @@ const styles = StyleSheet.create({
     padding: 14,
     gap: 10,
   },
-  sectionLabel: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: COLORS.ink,
-  },
+  sectionLabel: TYPOGRAPHY.bodyStrong,
   basisRow: {
     flexDirection: 'row',
     gap: 8,
@@ -917,7 +708,7 @@ const styles = StyleSheet.create({
     color: COLORS.inkMuted,
   },
   input: {
-    minHeight: 42,
+    minHeight: 44,
     backgroundColor: COLORS.canvas,
     borderWidth: 1,
     borderColor: COLORS.borderStrong,
@@ -930,7 +721,7 @@ const styles = StyleSheet.create({
   },
   nameInput: {
     lineHeight: 20,
-    maxHeight: 68,
+    maxHeight: 100,
   },
   inputHighlight: {
     borderColor: COLORS.amber,
@@ -942,7 +733,8 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   macroBox: {
-    width: '48.5%',
+    flexBasis: '46%',
+    flexGrow: 1,
     borderRadius: RADII.control,
     paddingHorizontal: 12,
     paddingVertical: 8,
@@ -986,6 +778,7 @@ const styles = StyleSheet.create({
     color: COLORS.fat,
   },
   macroInput: {
+    minHeight: 44,
     fontSize: 20,
     fontWeight: '800',
     color: COLORS.ink,
@@ -1001,7 +794,7 @@ const styles = StyleSheet.create({
     color: COLORS.fat,
   },
   previewCard: {
-    backgroundColor: COLORS.surface,
+    backgroundColor: COLORS.sageSoft,
     borderRadius: RADII.card,
     borderWidth: 1,
     borderColor: COLORS.border,
@@ -1010,6 +803,8 @@ const styles = StyleSheet.create({
   },
   previewHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
     alignItems: 'baseline',
     justifyContent: 'space-between',
   },
@@ -1047,17 +842,9 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: COLORS.brandDark,
   },
-  errorBox: {
-    backgroundColor: COLORS.dangerSoft,
-    borderRadius: RADII.control,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-  },
-  errorText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: COLORS.danger,
-  },
+  primary: { flexGrow: 1.6 },
+  secondary: { flexGrow: 1 },
+  stacked: { flexDirection: 'column' },
   footer: {
     flexDirection: 'row',
     gap: 10,
@@ -1067,37 +854,6 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.surface,
     borderTopWidth: 1,
     borderTopColor: COLORS.border,
-  },
-  cancelBtn: {
-    flex: 0.9,
-    minHeight: 50,
-    borderRadius: RADII.control,
-    backgroundColor: COLORS.surfaceSubtle,
-    borderWidth: 1,
-    borderColor: COLORS.borderStrong,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  cancelBtnText: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: COLORS.inkSecondary,
-  },
-  saveBtn: {
-    flex: 1.6,
-    minHeight: 50,
-    borderRadius: RADII.control,
-    backgroundColor: COLORS.brand,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  saveBtnDisabled: {
-    backgroundColor: COLORS.borderStrong,
-  },
-  saveBtnText: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#FFFFFF',
   },
   pressed: {
     opacity: 0.82,
@@ -1113,7 +869,7 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   evalBtn: {
-    minHeight: 36,
+    minHeight: 44,
     paddingHorizontal: 14,
     paddingVertical: 6,
     borderRadius: RADII.pill,

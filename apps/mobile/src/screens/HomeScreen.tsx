@@ -78,6 +78,7 @@ import { BrandWordmark, EditorialIllustration } from '../components/illustration
 import { StatusBanner } from '../components/ui';
 import {
   ReceiptConfirmCard,
+  type ReceiptAction,
   type SaveReceiptToPantryPayload,
 } from '../components/ReceiptConfirmCard';
 import {
@@ -159,7 +160,7 @@ export function HomeScreen({
   const [pendingReceiptParse, setPendingReceiptParse] = useState<ParseResponse | null>(
     null,
   );
-  const [savingReceipt, setSavingReceipt] = useState(false);
+  const [savingReceipt, setSavingReceipt] = useState<ReceiptAction | null>(null);
 
   const [pendingImageUri, setPendingImageUri] = useState<string | null>(null);
 
@@ -727,7 +728,7 @@ export function HomeScreen({
     if (imageSubmitRef.current || !pendingReceiptParse) return;
     imageSubmitRef.current = true;
     setImageSaveError(null);
-    setSavingReceipt(true);
+    setSavingReceipt('pantry');
     setErrorMsg(null);
     try {
       const res = await commitPantryRpc({
@@ -749,7 +750,7 @@ export function HomeScreen({
       setImageSaveError(err instanceof Error ? err.message : 'Lỗi lưu vào Tủ đồ.');
     } finally {
       imageSubmitRef.current = false;
-      setSavingReceipt(false);
+      setSavingReceipt(null);
     }
   };
 
@@ -757,7 +758,7 @@ export function HomeScreen({
     if (imageSubmitRef.current || !pendingReceiptParse) return;
     imageSubmitRef.current = true;
     setImageSaveError(null);
-    setSavingReceipt(true);
+    setSavingReceipt('cook');
     setErrorMsg(null);
     try {
       const oilFood = await fetchDefaultOilFood().catch(() => null);
@@ -777,7 +778,7 @@ export function HomeScreen({
       setImageSaveError(err instanceof Error ? err.message : 'Không mở được thẻ tạo Nồi.');
     } finally {
       imageSubmitRef.current = false;
-      setSavingReceipt(false);
+      setSavingReceipt(null);
     }
   };
 
